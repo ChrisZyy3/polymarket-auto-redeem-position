@@ -116,10 +116,10 @@ export function PortfolioHistoryChart({
   }
 
   return (
-    <section className="ui-surface mt-5 px-4 py-4 sm:px-5 sm:py-5" aria-labelledby="portfolio-history-title">
-      <div className={`${isExpanded ? "mb-5" : ""} flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between`}>
+    <section className="ui-surface ui-history-chart min-w-0" aria-labelledby="portfolio-history-title">
+      <div className={`${isExpanded ? "mb-3" : ""} flex flex-wrap items-start justify-between gap-3`}>
         <div>
-          <h2 id="portfolio-history-title" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-100">
+          <h2 id="portfolio-history-title" className="ui-section-title flex items-center gap-2">
             <LineChart aria-hidden="true" className="h-5 w-5 text-cyan-400" />
             {isEnglish ? "Portfolio history" : "总资产历史曲线"}
           </h2>
@@ -159,14 +159,14 @@ export function PortfolioHistoryChart({
       </div>
 
       {isExpanded && (chart ? (
-        <div id="portfolio-history-content" className="ui-inset p-3 sm:p-4">
-          <div className="mb-3 flex h-10 items-center justify-between gap-4">
+        <div id="portfolio-history-content" className="ui-chart-body">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <CalendarDays className="h-4 w-4" />
               {selected ? new Date(selected.recordedAt).toLocaleString(isEnglish ? "en-US" : "zh-CN") : ""}
             </div>
             <div className="text-right" aria-live="polite">
-              <div className="font-mono text-lg font-semibold tabular-nums text-slate-100">
+              <div className="ui-number text-xl font-semibold text-slate-100">
                 {selected ? money(selected.totalBalance) : "--"}
               </div>
               {selected && (
@@ -176,7 +176,7 @@ export function PortfolioHistoryChart({
               )}
             </div>
           </div>
-          <div className="aspect-[800/280] min-h-[220px] w-full">
+          <div className="ui-chart-plot w-full">
             <svg
               viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
               className="h-full w-full overflow-visible"
@@ -225,7 +225,7 @@ export function PortfolioHistoryChart({
                 points={chart.points.map((point) => `${point.x},${point.y}`).join(" ")}
                 fill="none"
                 stroke="var(--ui-chart)"
-                strokeWidth="3"
+                strokeWidth="2.2"
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -278,7 +278,7 @@ export function PortfolioHistoryChart({
           </div>
         </div>
       ) : (
-        <div id="portfolio-history-content" className="ui-inset flex min-h-48 items-center justify-center border-dashed px-6 text-center text-sm leading-6 text-slate-400">
+        <div id="portfolio-history-content" className="ui-chart-empty flex items-center justify-center px-4 text-center text-sm leading-6 text-slate-400">
           {isEnglish
             ? "No history yet. The chart starts after the first scheduled snapshot."
             : "暂无历史快照。定时任务首次成功执行后，资产曲线会从当天开始记录。"}

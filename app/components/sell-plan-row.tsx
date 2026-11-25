@@ -1,6 +1,7 @@
 "use client";
 
 import type { EnrichedPosition } from "@/lib/types";
+import { MarketTitle } from "./market-title";
 import type { ClobOrder } from "@/lib/browser-clob";
 import type { PositionQuote } from "@/lib/position-quote";
 import { buildMarkAutoSellPlan } from "@/lib/auto-sell-plan";
@@ -54,33 +55,26 @@ export function SellPlanRow({
   const holdDecision=holdDecisionForPosition(position,globalAprThreshold);
   const lowHold=holdDecision==="consider_exit";
   const reserved=ordersReady&&openSell!==null&&openSell>0;
-  return <tr className={selected
-    ? "border-b border-slate-700/20 bg-cyan-900/10 align-middle text-slate-200"
-    : "border-b border-slate-700/20 align-middle text-slate-200 hover:bg-slate-800/25"}>
+  return <tr data-selected={selected} className="ui-sell-row align-middle text-slate-200">
     <td className="px-2 py-3">
       <input type="checkbox" aria-label={(en?"Select ":"勾选 ")+position.title} checked={selected}
         disabled={position.redeemable} className="accent-cyan-300" onChange={e=>onSelect(e.target.checked)}/>
     </td>
-    <td className="max-w-[300px] min-w-[205px] px-3 py-3">
-      {position.eventSlug||position.slug?<a href={"https://polymarket.com/event/"+encodeURIComponent(position.eventSlug||position.slug||"")}
-        target="_blank" rel="noreferrer" className="line-clamp-2 font-semibold text-slate-100 hover:text-cyan-300" title={position.title}>{position.title}</a>:
-        <p className="line-clamp-2 font-semibold text-slate-100" title={position.title}>{position.title}</p>}
-      <p className="mt-1 text-xs text-indigo-300">{position.outcome}</p>
+    <td className="ui-sell-market-cell px-3 py-3">
+      <MarketTitle title={position.title} outcome={position.outcome} language={language}
+        marketUrl={position.eventSlug||position.slug?"https://polymarket.com/event/"+encodeURIComponent(position.eventSlug||position.slug||""):null}/>
     </td>
     <td className="min-w-[190px] px-3 py-3">
       <div className="flex items-center gap-2">
-        <span className={"font-mono text-sm font-bold "+(lowHold?"text-amber-300":"text-emerald-300")}>{pct(position.holdApr)}</span>
-        <span className="text-[10px] text-slate-500">{en?"Combined hold":"综合持有"}</span>
+        <span className={"ui-number text-sm font-semibold "+(lowHold?"text-amber-300":"text-emerald-300")}>{pct(position.holdApr)}</span>
+        <span className="text-[11px] text-slate-500">{en?"Combined hold":"综合持有"}</span>
       </div>
       <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
         <span>{en?"Mark":"市场"} {pct(position.markApr)}</span>
         {position.holdingRewardEligible===true&&position.holdingRewardApr>0&&
           <span>+ Reward {pct(position.holdingRewardApr)}</span>}
       </div>
-      {holdDecision!=="unavailable"&&
-        <p className={"mt-1 text-[10px] "+(lowHold?"text-amber-300":"text-slate-500")}>
-          {lowHold?(en?"Below hold APR watch threshold":"综合 APR 低于警报阈值"):(en?"Holding APR above threshold":"综合 APR 尚未触发警报")}
-        </p>}
+      {lowHold&&<p className="mt-1 text-[11px] text-amber-300">{en?"Below hold APR watch threshold":"综合 APR 低于警报阈值"}</p>}
       <div className="mt-2 flex items-center gap-2">
         <label className="shrink-0 text-[11px] text-slate-400" htmlFor={"sell-target-"+position.asset}>
           {en?"SELL Mark target":"SELL 目标 Mark"}
@@ -91,15 +85,15 @@ export function SellPlanRow({
         <span className="text-xs text-slate-500">%</span>
       </div>
       {aprCustom?
-        <button type="button" onClick={onAprReset} className="mt-1.5 text-[10px] text-cyan-300 underline underline-offset-2"
+        <button type="button" onClick={onAprReset} className="mt-1.5 text-[11px] text-cyan-300 underline underline-offset-2"
           title={en?"Reset to global threshold":"恢复跟随全局阈值"}>
           {en?"Custom · use global "+globalAprThreshold+"%":"自定义 · 恢复全局 "+globalAprThreshold+"%"}
         </button>:
-        <p className="mt-1.5 text-[10px] text-slate-500">{en?"Following global "+globalAprThreshold+"%":"跟随全局 "+globalAprThreshold+"%"}</p>}
+        <p className="mt-1.5 text-[11px] text-slate-500">{en?"Following global "+globalAprThreshold+"%":"跟随全局 "+globalAprThreshold+"%"}</p>}
     </td>
     <td className="min-w-[115px] whitespace-nowrap px-2 py-3">
       {quote?<div>
-        <p className="font-mono text-base font-bold text-cyan-200 tabular-nums">{priceText}</p>
+        <p className="ui-number text-base font-semibold text-cyan-200 tabular-nums">{priceText}</p>
         <p className="mt-1 text-[11px] text-slate-400">{en?"APR at limit":"限价 Mark APR"} {plan?.priceAtLimitAprPercent===null||plan?.priceAtLimitAprPercent===undefined?"—":plan.priceAtLimitAprPercent.toFixed(2)+"%"}</p>
         {plan?.status==="would_cross"&&<p className="mt-1 text-[11px] font-semibold text-amber-300">{en?"May cross bid":"可能吃单 · 审核前复核"}</p>}
         {plan?.status==="theoretical_only"&&<p className="mt-1 text-[11px] text-amber-300">{en?"No verified tick":"报价未完全核实"}</p>}
@@ -107,7 +101,7 @@ export function SellPlanRow({
       <button type="button" onClick={onRefreshQuote} className="text-xs text-cyan-300 underline underline-offset-2">{en?"Fetch quote":"刷新报价"}</button>}
     </td>
     <td className="min-w-[184px] px-2 py-3 tabular-nums">
-      <p className="text-xs text-slate-300">{en?"Held ":"持有 "}<strong className="font-mono">{fmtShares(position.size)}</strong>
+      <p className="text-xs text-slate-300">{en?"Held ":"持有 "}<strong className="ui-number">{fmtShares(position.size)}</strong>
         {reserved&&<button type="button" onClick={onOpenOrders} className="ml-2 text-amber-300 underline underline-offset-2">
           {en?"LIVE SELL ":"已挂 "}{fmtShares(openSell!)}{existingCount>0?" ("+existingCount+")":""}
         </button>}
@@ -118,10 +112,10 @@ export function SellPlanRow({
           aria-label={position.title+" SELL shares"} value={quantity} onChange={e=>onQuantityChange(e.target.value)}
           disabled={position.redeemable} className={"ui-input w-24 px-2 py-1.5 text-xs "+(validQuantity?"":"border-amber-400")}/>
       </label>
-      <p className="mt-1 text-[10px] text-slate-500">{indicative!==null?(en?"Unreserved ≈ ":"模拟可卖 ≈ ")+fmtShares(indicative):(en?"Wallet not checked · DRY RUN":"未核对钱包 · 仅模拟")}</p>
+      <p className="mt-1 text-[11px] text-slate-500">{indicative!==null?(en?"Unreserved ≈ ":"模拟可卖 ≈ ")+fmtShares(indicative):(en?"Wallet not checked · DRY RUN":"未核对钱包 · 仅模拟")}</p>
       {validQuantity&&normalized!==null&&normalized!==Number(quantity)&&
-        <p className="mt-1 text-[10px] text-cyan-300">{en?"SDK signable":"SDK 实际份额"} {fmtShares(normalized)}</p>}
-      {ordersReady&&!canReview&&<p className="mt-1 text-[10px] text-amber-300">{
+        <p className="mt-1 text-[11px] text-cyan-300">{en?"SDK signable":"SDK 实际份额"} {fmtShares(normalized)}</p>}
+      {ordersReady&&!canReview&&<p className="mt-1 text-[11px] text-amber-300">{
         noUnreserved?(en?"Shares reserved by existing SELL":"份额已被已有 SELL 占用"):
         indicative===null?(en?"Balance needs verification":"可卖份额待核对"):
         validQuantity&&normalized!==null&&indicative!==null&&normalized>indicative+1e-8?(en?"Exceeds available shares":"超过模拟可卖份额"):
@@ -141,7 +135,7 @@ export function SellPlanRow({
         {noUnreserved&&reserved?(en?"Already listed":"已全部挂单"):
          reserved?(en?"Review add SELL":"追加审核"):(en?"Review SELL":"审核 SELL")}
       </button>
-      <p className="mt-1.5 text-[10px] text-slate-500">{en?"Manual signature only":"仅手动签名"}</p>
+
     </td>
   </tr>;
 }

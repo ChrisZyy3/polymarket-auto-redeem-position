@@ -111,8 +111,8 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
   {orderCenterOpen&&<div className="fixed inset-0 z-[85] flex justify-end ui-backdrop"
     onMouseDown={e=>{if(e.target===e.currentTarget)setOrderCenterOpen(false);}}>
     <aside role="dialog" aria-modal="true" aria-label={en?'Order center':'订单中心'}
-      className="ui-dialog flex h-full w-full max-w-[700px] flex-col overflow-hidden border-l">
-      <header className="ui-dialog-header flex shrink-0 items-center justify-between border-b border-slate-700/40 px-5 py-5">
+      className="ui-dialog ui-order-center flex h-full w-full max-w-[720px] flex-col overflow-hidden">
+      <header className="ui-dialog-header ui-ticket-header flex shrink-0 items-center justify-between gap-3">
         <div><h3 className="flex items-center gap-2 text-lg font-semibold text-slate-100"><ClipboardList className="h-5 w-5 text-cyan-300" aria-hidden="true"/>{en?'Order center':'订单中心'}</h3>
           <p className="mt-1 text-xs text-slate-400">{en?'All official LIVE orders · includes orders without current positions.':'全部 LIVE 挂单，包含已无持仓的 BUY / SELL。'}</p></div>
         <button type="button" aria-label={en?'Close order center':'关闭订单中心'} onClick={()=>setOrderCenterOpen(false)}

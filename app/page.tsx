@@ -255,6 +255,9 @@ export default function Home() {
   const quoteByAssetVersion = useRef<Record<string,number>>({});
   const queryRequestVersion = useRef(0);
   const isEnglish = language === "en";
+  const [tableDensity, setTableDensity] = useState<"comfortable"|"compact">("comfortable");
+  useEffect(() => { try { if(localStorage.getItem("poly:dashboard:density:v1")==="compact") setTableDensity("compact"); } catch {} }, []);
+  function changeTableDensity(next:"comfortable"|"compact") { setTableDensity(next); try {localStorage.setItem("poly:dashboard:density:v1",next);} catch {} }
   useEffect(()=>{
     setSellSelected([]);setSellQuantities({});
     setClobSnapshot({orders:null,ready:false});setReviewRequest(null);setOrderCenterRequest(null);
@@ -604,7 +607,7 @@ export default function Home() {
             ? (isEnglish ? "Hide position detail" : "收起仓位详情")
             : (isEnglish ? "Show position detail" : "展开仓位详情");
           return (
-            <div className="w-[260px] min-w-[260px] md:w-[380px] md:min-w-[380px] xl:w-[420px] xl:min-w-[420px]">
+            <div className="ui-market-column">
               <div className="flex items-start gap-2 md:block">
                 <MarketTitle
                   key={quoteKey}
@@ -632,7 +635,7 @@ export default function Home() {
                   onClick={() => handleQuoteToggle(position)}
                   aria-expanded={quoteExpanded}
                   aria-label={quoteToggleLabel}
-                  className="mt-2 hidden items-center gap-1 rounded-md border border-cyan-500/20 bg-cyan-500/5 px-2 py-1 text-[10px] font-semibold text-cyan-400 transition-colors hover:border-cyan-400/50 hover:bg-cyan-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 md:inline-flex"
+                  className="ui-detail-toggle mt-1 hidden items-center gap-1 md:inline-flex"
                 >
                   {quoteExpanded ? <ChevronUp className="h-3 w-3" aria-hidden="true" /> : <ChevronDown className="h-3 w-3" aria-hidden="true" />}
                   {isEnglish ? "Position details" : "仓位详情"}
@@ -665,17 +668,17 @@ export default function Home() {
             ? holdingReturn >= 0 ? "text-emerald-400" : "text-rose-400"
             : "text-slate-500";
           return (
-            <div className="font-mono">
+            <div className="ui-number">
               <div className="whitespace-nowrap">
                 <span className="font-medium text-slate-400">{formatPercent(avgPrice, 1)}</span>
                 <span className="mx-1 text-slate-600">→</span>
-                <span className={`font-bold ${currentPriceColor}`}>{formatPercent(curPrice, 1)}</span>
+                <span className={`font-semibold ${currentPriceColor}`}>{formatPercent(curPrice, 1)}</span>
               </div>
               {/* Mobile: consolidate performance under Entry → Current.
                   On desktop, keep the dedicated sortable P&L / Return column. */}
               <div className="mt-1 whitespace-nowrap text-xs md:hidden">
                 <span className="sr-only">{isEnglish ? "P&L" : "持有盈亏"}</span>
-                <span className={`font-bold ${cashPnlClass}`}>
+                <span className={`font-semibold ${cashPnlClass}`}>
                   {hasCashPnl
                     ? `${cashPnl >= 0 ? "+" : "-"}${formatMoneyCompact(Math.abs(cashPnl))}`
                     : "—"}
@@ -733,7 +736,7 @@ export default function Home() {
             return <span title={hasRecentReference
               ? (isEnglish ? "No comparable price in the most recent snapshot" : "最近有效快照中没有可比较的有效价格")
               : (isEnglish ? "Yesterday's valid price is unavailable" : "昨日没有可比较的有效价格")}
-              className="inline-flex min-w-[88px] items-center font-mono text-sm text-slate-500">—</span>;
+              className="inline-flex min-w-[88px] items-center ui-number text-sm text-slate-500">—</span>;
           }
           const color = change.rate > 0 ? "text-emerald-400" :
             change.rate < 0 ? "text-rose-400" : "text-slate-300";
@@ -747,7 +750,7 @@ export default function Home() {
                 ? `Yesterday ${reference} (Beijing): ${formatPercent(change.previousPrice, 2)} → ${formatPercent(row.original.curPrice, 2)}. Daily snapshot, not rolling 24 hours.`
                 : `昨日参考 ${reference}（北京时间）：${formatPercent(change.previousPrice, 2)} → ${formatPercent(row.original.curPrice, 2)}；非滚动 24 小时。`);
           return (
-            <span className="flex min-w-[88px] flex-col gap-0.5 font-mono" title={description}
+            <span className="flex min-w-[88px] flex-col gap-0.5 ui-number" title={description}
               aria-label={description}>
               <span className={`whitespace-nowrap text-sm font-semibold ${color}`}>
                 {formatSignedChange(change.rate * 100, 2)}%
@@ -781,12 +784,12 @@ export default function Home() {
                 ? "Market position value as a share of total asset value"
                 : "该市场持仓市值占资产总价值的比例"}
             >
-              <span className="font-mono font-bold text-slate-200">
+              <span className="ui-number font-semibold text-slate-200">
                 ${formatNumber(getValue<number>())}
               </span>
               <span className="flex items-center gap-1 text-xs font-semibold">
                 <span className="text-slate-500">{isEnglish ? "Asset share" : "仓位占比"}</span>
-                <span className={`font-mono ${riskClass}`}>{formatPercent(positionWeight)}</span>
+                <span className={`ui-number ${riskClass}`}>{formatPercent(positionWeight)}</span>
               </span>
             </div>
           );
@@ -811,9 +814,9 @@ export default function Home() {
           return (
             <div
               title={isEnglish ? "Sort by holding P&L" : "按持有收益金额排序"}
-              className="flex min-w-28 flex-col gap-0.5 font-mono"
+              className="flex min-w-28 flex-col gap-0.5 ui-number"
             >
-              <span className={`whitespace-nowrap font-bold ${cashPnlClass}`}>
+              <span className={`whitespace-nowrap font-semibold ${cashPnlClass}`}>
                 {hasCashPnl
                   ? `${cashPnl >= 0 ? "+" : "-"}${formatMoneyCompact(Math.abs(cashPnl))}`
                   : "—"}
@@ -844,7 +847,7 @@ export default function Home() {
             Math.abs(holdApr - markApr) > 1e-9;
           return (
             <span
-              className={`flex min-w-24 items-center gap-1 font-mono font-bold ${
+              className={`flex min-w-24 items-center gap-1 ui-number font-semibold ${
                 isLow ? "text-rose-300" : "text-emerald-400"
               }`}
             >
@@ -852,7 +855,7 @@ export default function Home() {
               <span className="flex flex-col gap-0.5">
                 <span>{formatPercent(holdApr)}</span>
                 {showBreakdown && (
-                  <span className="text-[10px] font-medium text-slate-400">
+                  <span className="text-[11px] font-medium text-slate-400">
                     {isEnglish ? "Mark" : "市场"} {formatPercent(markApr)}
                     {holdingRewardEligible === true && holdingRewardApr > 0
                       ? ` + Reward ${formatPercent(holdingRewardApr)}`
@@ -873,7 +876,7 @@ export default function Home() {
           return (
             <div className="flex min-w-28 flex-col gap-0.5">
               <span className="font-medium text-slate-200">{formatSettlementDate(row.original.endDate, language)}</span>
-              <span className="font-mono text-xs text-slate-400">
+              <span className="ui-number text-xs text-slate-400">
                 {isEnglish ? `${days} days left` : `剩余 ${days} 天`}
               </span>
             </div>
@@ -1017,22 +1020,22 @@ export default function Home() {
       : (isEnglish ? "Enter a wallet address and click Analyze." : "请输入钱包地址并点击查询分析，查看仓位数据。");
 
   return (
-    <main id="main-content" className="ui-main relative z-10 mx-auto w-full max-w-[1440px] px-3 pb-16 pt-4 sm:px-6 sm:pt-6 xl:px-8">
+    <main id="main-content" className="ui-main ui-workspace relative z-10 mx-auto w-full">
       
       {/* 
         * Dashboard Header Brand & Description
         * 顶部系统主标题与装饰标徽
         */}
-      <div className="ui-hero flex flex-col justify-between gap-4 px-4 py-5 sm:px-6 sm:py-5 lg:flex-row lg:items-center">
+      <div className="ui-hero ui-page-header flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="ui-eyebrow mb-2">
             <span className="ui-brand-icon"><Zap className="h-4 w-4" aria-hidden="true"/></span>
             Polymarket · Portfolio
           </div>
-          <h1 className="max-w-3xl text-balance text-[1.55rem] font-semibold leading-tight tracking-[-0.035em] text-slate-100 sm:text-[1.9rem]">
+          <h1 className="ui-page-title text-balance">
             {isEnglish ? "Portfolio overview" : "持仓收益概览"}
           </h1>
-          <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-400 sm:text-sm">
+          <p className="ui-page-description mt-1 max-w-2xl">
             {isEnglish
               ? "Estimate annualized returns to settlement at current prices, and flag low-APR, losing, and redeemable positions."
               : "按当前价格计算到期年化，快速识别低 APR、亏损和可赎回仓位。"}
@@ -1062,25 +1065,18 @@ export default function Home() {
         </div>
       </div>
 
-      <WalletConnectPanel language={language} />
-      {isConnected && <div role="status" className="ui-surface-subtle mt-3 px-4 py-3 text-xs leading-5 text-slate-300">
-        {profileStatus === "loading" ? (isEnglish ? "Looking up Polymarket profile…" : "正在查找 Polymarket 账户…") :
-         profileStatus === "found" ? <span className="break-all">{isEnglish ? "Polymarket position address" : "Polymarket 持仓地址"}: <span className="font-mono text-cyan-200">{profileAddress}</span>{isEnglish ? " · Check against your Polymarket profile." : " · 请与 Polymarket 个人资料中的地址核对。"}</span> :
-         profileStatus === "not_found" ? (isEnglish ? "No public profile found. Enter the position address manually." : "未找到公开资料，请手动输入 Polymarket 持仓地址。") :
-         profileStatus === "invalid_profile" ? (isEnglish ? "Profile has no valid position address. Enter it manually." : "公开资料未返回有效持仓地址，请手动输入。") :
-         profileStatus === "unavailable" ? (isEnglish ? "Profile lookup unavailable. Enter the position address manually or reconnect to retry." : "账户查询暂不可用，请手动输入持仓地址，或重新连接重试。") : null}
-      </div>}
+
 
       {/* 
         * Search Bar & Configurations Container
         * 地址检索框与年化告警阈值调节面板
         */}
-      <div className="mt-5 grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <section className="ui-account-grid ui-surface" aria-label={isEnglish?"Account workspace":"账户工作区"}>
         
         {/* Search Address Input Card / 钱包地址查询输入卡片 */}
-        <div className="ui-surface p-4 sm:p-5 lg:col-span-2">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+        <div className="ui-account-main min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="ui-section-label flex items-center gap-2">
               <Wallet className="h-4 w-4 text-cyan-400" aria-hidden="true" />
               {isEnglish ? "Wallet analysis" : "账户检索与分析"}
             </h2>
@@ -1108,7 +1104,7 @@ export default function Home() {
                 value={address}
                 onChange={(e) => { profileRequestVersion.current += 1; setProfileStatus(status => status === "loading" ? "idle" : status); setAddress(e.target.value); }}
                 placeholder={isEnglish ? "EVM wallet address, e.g. 0x1234…" : "输入 EVM 钱包地址，如 0x1234…"}
-                className="ui-input h-11 w-full py-2.5 pl-3.5 pr-11 font-mono text-sm placeholder:font-sans placeholder:text-slate-500"
+                className="ui-input h-10 w-full pl-3 pr-11 font-mono text-sm placeholder:font-sans placeholder:text-slate-500"
               />
               {address && (
                 <button
@@ -1125,7 +1121,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={loading}
-              className="ui-button-primary h-11 cursor-pointer px-6 text-sm disabled:cursor-wait"
+              className="ui-button-primary h-10 cursor-pointer px-5 text-sm disabled:cursor-wait"
             >
               {loading ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Search aria-hidden="true" className="h-4 w-4" />}
               {isEnglish ? "Analyze" : "查询分析"}
@@ -1134,7 +1130,7 @@ export default function Home() {
 
           {/* Search History Badges List / 历史检索地址胶囊徽章列表 */}
           {history.length > 0 && (
-            <div className="mt-4 flex items-center gap-2 overflow-x-auto overscroll-x-contain pb-1 pt-1" aria-label={isEnglish ? "Recent wallet searches" : "最近查询的钱包"}>
+            <div className="mt-2.5 flex items-center gap-2 overflow-x-auto overscroll-x-contain pb-1" aria-label={isEnglish ? "Recent wallet searches" : "最近查询的钱包"}>
               <span className="shrink-0 text-xs font-medium text-slate-400">{isEnglish ? "Recent" : "最近"}</span>
               {history.map((addr) => (
                 <span
@@ -1162,11 +1158,21 @@ export default function Home() {
               ))}
             </div>
           )}
+          <div className="ui-account-wallet">
+      <WalletConnectPanel language={language} embedded />
+      {isConnected && <div role="status" className="ui-profile-line mt-2 break-words text-xs leading-5 text-slate-400">
+        {profileStatus === "loading" ? (isEnglish ? "Looking up Polymarket profile…" : "正在查找 Polymarket 账户…") :
+         profileStatus === "found" ? <span className="break-all">{isEnglish ? "Polymarket position address" : "Polymarket 持仓地址"}: <span className="font-mono text-cyan-200">{profileAddress}</span>{isEnglish ? " · Check against your Polymarket profile." : " · 请与 Polymarket 个人资料中的地址核对。"}</span> :
+         profileStatus === "not_found" ? (isEnglish ? "No public profile found. Enter the position address manually." : "未找到公开资料，请手动输入 Polymarket 持仓地址。") :
+         profileStatus === "invalid_profile" ? (isEnglish ? "Profile has no valid position address. Enter it manually." : "公开资料未返回有效持仓地址，请手动输入。") :
+         profileStatus === "unavailable" ? (isEnglish ? "Profile lookup unavailable. Enter the position address manually or reconnect to retry." : "账户查询暂不可用，请手动输入持仓地址，或重新连接重试。") : null}
+      </div>}
+          </div>
         </div>
 
         {/* Global Warnings Parameter Card / 报警参数面板卡片 */}
-        <div className="ui-surface p-4 sm:p-5">
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-100">
+        <div className="ui-account-settings min-w-0">
+          <h2 className="ui-section-label mb-3 flex items-center gap-2">
             <Percent className="h-4 w-4 text-indigo-300" aria-hidden="true" />
             {isEnglish ? "Hold APR threshold" : "继续持有 APR 警报阈值"}
           </h2>
@@ -1174,7 +1180,7 @@ export default function Home() {
             <label htmlFor="hold-apr-threshold" className="text-xs leading-5 text-slate-400">
               {isEnglish
                 ? "Combined holding APR watch threshold and default SELL target Mark APR (different bases). Per-position SELL overrides stay unchanged. Cloudflare alerts use a separate 10% threshold."
-                : "用于综合持有 APR 预警；同时作为 SELL 目标 Mark APR 的默认数值（计算口径不同）。单仓覆盖值不会随全局变化；Cloudflare 推送仍独立设为 10%。"}
+                : "综合持有 APR 预警线，同时作为 SELL 目标 Mark APR 默认值（口径不同）。单仓自定义不变；Cloudflare 独立阈值为 10%。"}
             </label>
             <div className="relative mt-1">
               <input
@@ -1187,13 +1193,13 @@ export default function Home() {
                 step="0.5"
                 value={holdAprThreshold}
                 onChange={handleThresholdChange}
-                className="ui-input h-11 w-full px-3.5 py-2.5 font-mono text-sm font-semibold"
+                className="ui-input ui-number h-10 w-full px-3 pr-10 text-sm font-semibold"
               />
               <span aria-hidden="true" className="pointer-events-none absolute right-4 top-3 text-sm font-bold text-indigo-300">%</span>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 
         * Error prompt feedback overlay
@@ -1213,8 +1219,9 @@ export default function Home() {
         * 账户总体业绩卡片与统计分析结果：查询前保留完整页面骨架
         */}
       {/* Dashboard Summary Statistics Cards Grid / 指标概览区块 */}
-      <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <section className="ui-kpi-grid" aria-label={isEnglish?"Asset summary":"资产概览"}>
             <SummaryCard
+              primary
               label={isEnglish ? "Total portfolio value" : "资产总价值"}
               value={data ? `$${formatNumber(data.summary.totalBalance)}` : "—"}
               icon={<DollarSign className="h-4 w-4 text-cyan-400" />}
@@ -1238,9 +1245,12 @@ export default function Home() {
               icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
               tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
             />
-      </div>
+      </section>
 
-     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
+        <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
+        <div className="ui-history-metrics ui-surface">
+          <h2 className="ui-section-label ui-history-label">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
           label={isEnglish ? "Change since first record" : "记录以来变化 / 年化"}
           value={data ? formatHistoryChange(
@@ -1271,16 +1281,15 @@ export default function Home() {
           ) : emptyMetricValue}
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
-      </div>
-
-      <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
+        </div>
+      </section>
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
-      <div className="ui-surface relative mt-7 overflow-hidden">
+      <div className="ui-surface ui-position-workspace relative overflow-hidden">
 
-        <div className="flex flex-col gap-4 border-b border-slate-700/35 bg-slate-900/30 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="ui-section-toolbar flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-100">
+            <h2 className="ui-section-title flex items-center gap-2">
               <Activity className="h-5 w-5 text-cyan-400" aria-hidden="true" />
               {isEnglish ? "Positions & Trading" : "仓位与交易"}
             </h2>
@@ -1308,13 +1317,17 @@ export default function Home() {
               {isEnglish ? "Swipe horizontally to view more columns" : "左右滑动查看完整仓位数据"}
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs lg:justify-end">
              <div role="group" aria-label={isEnglish?"Position table mode":"仓位表模式"} className="ui-segmented">
                <button type="button" aria-pressed={tradeMode==='yield'} onClick={()=>{setTradeMode('yield');setPositionsExpanded(true);}}
                  className={tradeMode==='yield'?"rounded-md bg-cyan-500/20 px-3 py-2 font-semibold text-cyan-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"Holdings & yield":"持仓收益"}</button>
                <button type="button" aria-pressed={tradeMode==='sell'} onClick={()=>{setTradeMode('sell');setPositionsExpanded(true);}}
                  className={tradeMode==='sell'?"rounded-md bg-indigo-500/20 px-3 py-2 font-semibold text-indigo-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"SELL planning":"卖出规划"}</button>
              </div>
+            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented hidden sm:inline-flex">
+              <button type="button" aria-pressed={tableDensity==="comfortable"} onClick={()=>changeTableDensity("comfortable")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Roomy":"舒适"}</button>
+              <button type="button" aria-pressed={tableDensity==="compact"} onClick={()=>changeTableDensity("compact")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Compact":"紧凑"}</button>
+            </div>
             <button type="button" disabled={!isConnected||!profileAddress||profileAddress.toLowerCase()!==address.trim().toLowerCase()} onClick={()=>openOrderCenter()}
               title={!isConnected?(isEnglish?"Connect wallet first":"请先连接钱包"):undefined}
               className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-not-allowed">
@@ -1362,7 +1375,7 @@ export default function Home() {
           hidden={!positionsExpanded}
           className="overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400/70"
         >
-          <table className="ui-table w-full border-collapse text-left text-sm tabular-nums">
+          <table className="ui-table ui-positions-table w-full border-collapse text-left tabular-nums" data-density={tableDensity} data-mode={tradeMode}>
             {tradeMode==='yield'?<>
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -1372,6 +1385,7 @@ export default function Home() {
                     return (
                       <th
                         key={header.id}
+                        data-column={header.column.id}
                         scope="col"
                         aria-sort={sortDirection === "asc" ? "ascending" : sortDirection === "desc" ? "descending" : "none"}
                         className={`whitespace-nowrap px-2 py-2.5 font-semibold md:px-4 ${header.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}
@@ -1405,13 +1419,13 @@ export default function Home() {
                   <Fragment key={row.id}>
                     <tr className="group transition-colors duration-150 hover:bg-slate-800/30 focus-within:bg-slate-800/25">
                       {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id} className={`px-2 py-4 align-middle whitespace-nowrap md:px-4 ${cell.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}>
+                        <td key={cell.id} data-column={cell.column.id} className={`px-2 py-3 align-middle whitespace-nowrap md:px-4 ${cell.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       ))}
                     </tr>
                     {isExpanded ? (
-                      <tr className="bg-slate-950/40">
+                      <tr className="ui-detail-row bg-slate-950/40">
                         <td colSpan={columns.length} className="px-2 pb-5 pt-1 align-top whitespace-normal md:px-4">
                           <PositionQuotePanel
                             position={row.original}
@@ -1506,7 +1520,7 @@ function PositionQuotePanel({
   }):null;
   const price=(value:number|null|undefined)=>formatMarketPercentForTick(value??null,quote?.tickSize??null);
   const orderCount=ordersReady?(orders??[]).filter(o=>o.asset_id===position.asset&&o.side==="SELL").length:null;
-  return <section aria-label={en?"Position details":"仓位详情"} className="ui-inset p-4 sm:p-5">
+  return <section aria-label={en?"Position details":"仓位详情"} className="ui-position-detail p-4 sm:p-5">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h4 className="text-sm font-bold text-slate-100">{en?"Position detail · APR & SELL":"仓位详情 · APR 与 SELL 工作台"}</h4>
@@ -1529,31 +1543,31 @@ function PositionQuotePanel({
     </div>
 
     {view==="overview"?<>
-      <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <div className="ui-stat-card px-3 py-3">
+      <div className="ui-detail-metrics mt-4 grid grid-cols-2 lg:grid-cols-4">
+        <div className="ui-detail-metric px-3 py-3">
           <p className="text-[11px] text-slate-400">{en?"Combined hold APR":"综合持有 APR"}</p>
-          <p className={"mt-1 font-mono text-xl font-bold "+(low?"text-amber-300":"text-emerald-300")}>{formatPercent(position.holdApr,2)}</p>
-          <p className="mt-1 text-[10px] text-slate-500">{en?"Watch threshold":"警报阈值"} {globalAprThreshold}%</p>
+          <p className={"mt-1 ui-number text-xl font-bold "+(low?"text-amber-300":"text-emerald-300")}>{formatPercent(position.holdApr,2)}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{en?"Watch threshold":"警报阈值"} {globalAprThreshold}%</p>
         </div>
-        <div className="ui-stat-card px-3 py-3">
+        <div className="ui-detail-metric px-3 py-3">
           <p className="text-[11px] text-slate-400">Mark APR</p>
-          <p className="mt-1 font-mono text-xl font-bold text-slate-100">{formatPercent(position.markApr,2)}</p>
-          <p className="mt-1 text-[10px] text-slate-500">{en?"Excludes rewards":"不含持有奖励"}</p>
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">{formatPercent(position.markApr,2)}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{en?"Excludes rewards":"不含持有奖励"}</p>
         </div>
-        <div className="ui-stat-card px-3 py-3">
+        <div className="ui-detail-metric px-3 py-3">
           <p className="text-[11px] text-slate-400">{en?"Holding reward APR":"持有奖励 APR"}</p>
-          <p className="mt-1 font-mono text-xl font-bold text-slate-100">{position.holdingRewardEligible===true&&position.holdingRewardApr>0?
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">{position.holdingRewardEligible===true&&position.holdingRewardApr>0?
             formatPercent(position.holdingRewardApr,2):position.holdingRewardEligible===false?"0.00%":"—"}</p>
-          <p className="mt-1 text-[10px] text-slate-500">{position.holdingRewardEligible===true?
+          <p className="mt-1 text-[11px] text-slate-500">{position.holdingRewardEligible===true?
             (en?"Eligible · subject to change":"当前符合资格 · 奖励可变"):position.holdingRewardEligible===false?
             (en?"Not eligible":"不符合资格"):(en?"Eligibility unverified":"奖励资格待核实")}</p>
         </div>
-        <div className="ui-stat-card px-3 py-3">
+        <div className="ui-detail-metric px-3 py-3">
           <p className="text-[11px] text-slate-400">{en?"Time to settlement":"距预计结算"}</p>
-          <p className="mt-1 font-mono text-xl font-bold text-slate-100">
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">
             {Number.isFinite(position.daysToSettle)?Math.max(0,position.daysToSettle).toFixed(1)+"d":"—"}
           </p>
-          <p className="mt-1 text-[10px] text-slate-500">{position.endDate??(en?"Date unverified":"日期待核实")}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{position.endDate??(en?"Date unverified":"日期待核实")}</p>
         </div>
       </div>
       <p role="status" className={"mt-3 rounded-xl border px-3 py-2.5 text-xs leading-5 "+(low?
@@ -1570,10 +1584,10 @@ function PositionQuotePanel({
           <h5 className="text-xs font-bold text-slate-100">{en?"Live order book":"实时盘口"}</h5>
           {quote?<div className="mt-3 grid grid-cols-2 gap-3">
             <div><p className="text-[11px] text-slate-500">{en?"Best bid":"买一"}</p>
-              <p className="mt-1 font-mono text-lg font-bold text-emerald-300">{price(quote.bestBid)}</p>
+              <p className="mt-1 ui-number text-lg font-bold text-emerald-300">{price(quote.bestBid)}</p>
               <p className="text-[11px] text-slate-400">APR {formatPercent(quote.bestBidApr,2)}</p></div>
             <div><p className="text-[11px] text-slate-500">{en?"Best ask":"卖一"}</p>
-              <p className="mt-1 font-mono text-lg font-bold text-rose-300">{price(quote.bestAsk)}</p>
+              <p className="mt-1 ui-number text-lg font-bold text-rose-300">{price(quote.bestAsk)}</p>
               <p className="text-[11px] text-slate-400">APR {formatPercent(quote.bestAskApr,2)}</p></div>
           </div>:<p className="mt-3 text-xs text-slate-400">{loading?(en?"Loading order book…":"正在读取盘口…"):
             quoteState?.status==="error"?quoteState.error:(en?"Waiting for quote":"等待盘口报价")}</p>}
@@ -1592,7 +1606,7 @@ function PositionQuotePanel({
             <input id={"detail-sell-"+position.asset} type="number" min="0.1" max="10000" step="0.1" inputMode="decimal"
               aria-label={en?"SELL target Mark APR":"SELL 目标 Mark APR"} value={sellTargetAprInput}
               onChange={e=>onSellTargetAprChange(e.target.value)}
-              className={"ui-input w-24 px-2 py-1.5 font-mono text-sm "+(sell.validApr?"":"border-amber-400")}/>
+              className={"ui-input w-24 px-2 py-1.5 ui-number text-sm "+(sell.validApr?"":"border-amber-400")}/>
             <span className="text-xs text-slate-400">%</span>
             {sellTargetCustom?<button type="button" onClick={onSellTargetReset} className="text-[11px] text-cyan-300 underline underline-offset-2">
               {en?"Reset to global":"恢复全局"} {globalAprThreshold}%</button>:
@@ -1600,7 +1614,7 @@ function PositionQuotePanel({
           </div>
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div><p className="text-[11px] text-slate-500">{en?"Indicative SELL limit":"SELL 参考限价"}</p>
-              <p className="mt-1 font-mono text-2xl font-bold text-cyan-200">{price(plan?.proposedLimitPrice)}</p></div>
+              <p className="mt-1 ui-number text-2xl font-bold text-cyan-200">{price(plan?.proposedLimitPrice)}</p></div>
             <p className="text-right text-[11px] text-slate-400">{en?"APR at limit":"限价 Mark APR"}{" "}
               {plan?.priceAtLimitAprPercent===null||plan?.priceAtLimitAprPercent===undefined?"—":plan.priceAtLimitAprPercent.toFixed(2)+"%"}</p>
           </div>
@@ -1636,7 +1650,7 @@ function PositionQuotePanel({
         <label htmlFor={"buy-target-"+position.asset} className="text-xs text-slate-300">{en?"BUY target APR":"BUY 目标 APR"}</label>
         <input id={"buy-target-"+position.asset} type="number" min="0" max="10000" step="0.1" inputMode="decimal"
           aria-label={en?"Independent BUY target APR":"独立 BUY 目标 APR"} value={buyTargetAprInput}
-          onChange={e=>onBuyTargetAprChange(e.target.value)} className="ui-input w-24 px-2 py-2 font-mono text-sm"/>
+          onChange={e=>onBuyTargetAprChange(e.target.value)} className="ui-input w-24 px-2 py-2 ui-number text-sm"/>
         <span className="text-xs text-slate-400">%</span>
       </div>
       {quote&&buyPlan?<TargetAprPlanPanel plan={buyPlan} tickSize={quote.tickSize} language={language}/>:
@@ -1709,8 +1723,8 @@ function TargetAprMetric({
 }) {
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/55 px-3 py-2.5">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="mt-1 font-mono text-lg font-black text-cyan-300">{value}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="mt-1 ui-number text-lg font-semibold text-cyan-300">{value}</div>
       {supportingValue ? <div className="mt-1 text-xs text-slate-400">{supportingValue}</div> : null}
     </div>
   );
@@ -1764,19 +1778,19 @@ function HistoryMetric({
     mainValue === "等待查询" ||
     mainValue === "No data yet";
   return (
-    <div className="ui-stat-card min-h-24 px-4 py-3.5">
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
+    <div className="ui-history-metric">
+      <div className="ui-metric-label flex items-center justify-between gap-2">
         {label}
         {icon}
       </div>
       <div
-        className={`mt-3 font-mono text-lg font-semibold tabular-nums ${
+        className={`ui-number ui-history-value mt-1.5 ${
           isPending ? "text-slate-500" : isNegative ? "text-rose-400" : "text-emerald-400"
         }`}
       >
         <span className="block">{mainValue}</span>
         {annualizedValue && (
-          <span className="mt-1 block text-sm font-semibold text-slate-400">
+          <span className="mt-1 block text-xs font-medium text-slate-400">
             {annualizedValue}
           </span>
         )}
@@ -1787,49 +1801,29 @@ function HistoryMetric({
 
 // Summary Card sub-component for metrics overview
 // 看板统计卡片子组件
-function SummaryCard({
-  label,
-  value,
-  icon,
-  tooltip,
-}: {
-  label: string;
-  value: string | number;
-  icon?: React.ReactNode;
-  tooltip?: string;
+function SummaryCard({label, value, icon, tooltip, primary = false}: {
+  label: string; value: string | number; icon?: React.ReactNode; tooltip?: string; primary?: boolean;
 }) {
   return (
-    <div
-      className="ui-stat-card group/card flex min-h-[123px] min-w-0 flex-col justify-between p-4 sm:p-5"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium leading-5 text-slate-400">{label}</span>
-        {icon && <div className="ui-stat-icon shrink-0">{icon}</div>}
+    <div className="ui-stat-card ui-kpi-cell" data-primary={primary}>
+      <div className="ui-metric-label flex min-w-0 items-center gap-1.5">
+        {icon && <span className="ui-kpi-icon shrink-0">{icon}</span>}
+        <span className="min-w-0 flex-1">{label}</span>
+        {tooltip && <details className="ui-kpi-info shrink-0">
+          <summary aria-label={label} className="ui-icon-button" title={label}><Info aria-hidden="true" className="h-3.5 w-3.5" /></summary>
+          <p className="ui-kpi-tooltip">{tooltip}</p>
+        </details>}
       </div>
-      <div className="mt-3 flex min-w-0 items-end">
-        <AutoFitValue value={value} />
-      </div>
-      {tooltip && (
-        <details className="group/tip mt-1 text-right">
-          <summary
-            aria-label={`More about ${label}`}
-            className="ml-auto inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 [&::-webkit-details-marker]:hidden"
-          >
-            <Info aria-hidden="true" className="h-4 w-4" />
-          </summary>
-          <p className="mt-1 rounded-lg border border-slate-700 bg-slate-950/70 p-2.5 text-left text-xs leading-5 text-slate-300">
-            {tooltip}
-          </p>
-        </details>
-      )}
+      <div className="mt-2 flex min-w-0 items-end"><AutoFitValue value={value} primary={primary} /></div>
     </div>
   );
 }
 
-function AutoFitValue({ value }: { value: string | number }) {
+function AutoFitValue({ value, primary = false }: { value: string | number; primary?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef<HTMLSpanElement>(null);
-  const [fontSize, setFontSize] = useState(24);
+  const baseSize = primary ? 34 : 28;
+  const [fontSize, setFontSize] = useState(baseSize);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -1837,12 +1831,13 @@ function AutoFitValue({ value }: { value: string | number }) {
     if (!container || !valueElement) return;
 
     const fitValue = () => {
-      valueElement.style.fontSize = "24px";
-      setFontSize(24);
+      const targetSize = Math.min(baseSize, Math.max(21, Math.floor(container.clientWidth / 5)));
+      valueElement.style.fontSize = `${targetSize}px`;
+      setFontSize(targetSize);
       const availableWidth = container.clientWidth;
       const contentWidth = valueElement.scrollWidth;
       if (!availableWidth || contentWidth <= availableWidth) return;
-      const nextFontSize = Math.max(10, Math.floor((24 * availableWidth) / contentWidth));
+      const nextFontSize = Math.max(16, Math.floor((targetSize * availableWidth) / contentWidth));
       valueElement.style.fontSize = `${nextFontSize}px`;
       setFontSize(nextFontSize);
     };
@@ -1851,14 +1846,14 @@ function AutoFitValue({ value }: { value: string | number }) {
     const observer = new ResizeObserver(fitValue);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [value]);
+  }, [value, baseSize]);
 
   return (
-    <div ref={containerRef} className="min-w-0 flex-1 overflow-hidden">
+    <div ref={containerRef} className="min-w-0 flex-1">
       <span
         ref={valueRef}
         style={{ fontSize }}
-        className="block w-max max-w-full whitespace-nowrap font-mono font-bold leading-tight tracking-tight tabular-nums text-slate-50"
+        className="ui-number ui-kpi-value block w-max max-w-full whitespace-nowrap"
       >
         {value}
       </span>

@@ -363,11 +363,11 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
     {active&&activePosition&&<div className="fixed inset-0 z-[90] flex items-end justify-end ui-backdrop lg:items-stretch"
       onMouseDown={event=>{if(event.target===event.currentTarget&&!lock.current)leaveReview();}}>
       <aside ref={dialogRef} role="dialog" aria-modal="true" aria-label={en?'SELL order review':'SELL 卖单审核'}
-        className="ui-dialog flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border lg:h-full lg:max-h-none lg:w-[560px] lg:rounded-l-2xl lg:rounded-tr-none">
-        <header className="ui-dialog-header flex shrink-0 items-start justify-between gap-3 border-b border-slate-700/30 px-5 py-5">
+        className="ui-dialog ui-order-ticket flex max-h-[94dvh] w-full flex-col overflow-hidden lg:h-full lg:max-h-none lg:w-[520px]">
+        <header className="ui-dialog-header ui-ticket-header flex shrink-0 items-start justify-between gap-3">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-indigo-300">SELL · GTD 7D · POST-ONLY</p>
-            <h4 className="mt-1 text-lg font-semibold text-slate-100">{en?'Review order':'审核卖单'}
+            <p className="ui-ticket-eyebrow">SELL · GTD 7D · POST-ONLY</p>
+            <h4 className="ui-section-title mt-1">{en?'Review order':'审核卖单'}
               {batchMode&&batchIds.current?.includes(active)&&<span className="ml-2 text-xs font-normal text-slate-400">
                 {batchIds.current.indexOf(active)+1} / {batchIds.current.length}</span>}
             </h4>
@@ -377,18 +377,18 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
             aria-label={en?'Close review':'关闭审核'}>✕</button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <div className="ui-ticket-body min-h-0 flex-1 overflow-y-auto">
           <div>
-            <p className="font-semibold leading-6 text-slate-100">{activePosition.title} <span className="text-indigo-300">· {activePosition.outcome}</span></p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Target APR':'目标剩余 APR'}</p>
-                <p className="mt-1 text-xl font-semibold text-slate-100">{activeApr}%</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Proposed shares':'拟卖份额'}</p>
-                <p className="mt-1 text-xl font-semibold text-slate-100">{review?.result.status==='review'?showShares(review.result.quantity):showShares(Number(activeQuantity))}</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'SELL limit':'建议 SELL 限价'}</p>
-                <p className="mt-1 text-xl font-semibold text-cyan-300">{review?.result.status==='review'?review.result.price:'—'}</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Open SELL shares':'已有 SELL'}</p>
-                <p className="mt-1 text-xl font-semibold text-amber-200">{showShares(observedSellShares(orders,active))}</p></div>
+            <p className="ui-ticket-market font-medium text-slate-100">{activePosition.title} <span className="text-indigo-300">· {activePosition.outcome}</span></p>
+            <div className="ui-ticket-grid mt-3 grid grid-cols-2">
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Target APR':'目标剩余 APR'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-slate-100">{activeApr}%</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Proposed shares':'拟卖份额'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-slate-100">{review?.result.status==='review'?showShares(review.result.quantity):showShares(Number(activeQuantity))}</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'SELL limit':'建议 SELL 限价'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-cyan-300">{review?.result.status==='review'?review.result.price:'—'}</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Open SELL shares':'已有 SELL'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-amber-200">{showShares(observedSellShares(orders,active))}</p></div>
             </div>
             {review?.result.status==='review'&&review.result.quantity!==Number(activeQuantity)&&
               <p role="status" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs leading-5 text-amber-200">
@@ -402,8 +402,8 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
                 onClick={()=>updateDraft(active,{quantity:sellQuantityForPercent(indicativeUnreservedShares(activePosition.size,active,orders),percent)})}
                 className="ui-button-quiet px-2.5 py-1 text-xs disabled:opacity-40">{percent}%</button>)}</div>
             </div>
-            {summary&&<div className="ui-inset mt-3 space-y-1 p-3 text-xs text-slate-300">
-              <p className="font-semibold text-cyan-200">{en?'APR and proceeds at SELL limit':'SELL 限价收益摘要'}</p>
+            {summary&&<div className="ui-ticket-summary mt-3 space-y-2 text-xs text-slate-300">
+              <p className="ui-section-label">{en?'APR and proceeds at SELL limit':'SELL 限价收益摘要'}</p>
               <p>{en?'Current Mark APR':'当前 Mark APR'}：{activePosition.markApr===null?'—':(activePosition.markApr*100).toFixed(2)+'%'} · {en?'Target':'目标'}：{activeApr}%</p>
               <p>{en?'APR at limit':'限价实际 APR'}：{summary.limitAprPercent===null?'—':summary.limitAprPercent.toFixed(2)+'%'}</p>
               <p>{en?'Gross proceeds':'限价卖出总额'}：{summary.grossProceeds===null?'—':'$'+summary.grossProceeds.toFixed(4)}</p>
@@ -442,8 +442,9 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               <p className="mt-1 break-words">{review.result.reasons.map(r=>r==='onchain_clob_balance_mismatch'?'CLOB 与链上持仓不一致，禁止交易':r==='onchain_balance_unverified'?'链上持仓无法核实，禁止交易':sellBlockReasonText(r,language)).join(' · ')}</p>
             </div>}
             {review.result.status==='review'&&<p className="text-sm font-semibold text-emerald-300">{en?'Quote calculated; check all safety conditions.':'已生成审核价格，请检查各项下单条件。'}</p>}
-            <div className="ui-inset space-y-2 p-4 text-xs text-slate-300">
-              <h5 className="font-semibold text-slate-100">{en?'Fresh preflight checks':'实时下单前检查'}</h5>
+            <details className="ui-ticket-diagnostics text-xs text-slate-300" open={!signReady}>
+              <summary className="cursor-pointer font-medium text-slate-100">{en?'Fresh preflight checks':'实时下单前检查'} <span className="text-slate-400">{signReady?(en?'· all checks passed':'· 已通过'):''}</span></summary>
+              <div className="mt-3 space-y-2">
               <p>{en?'Market accepting orders':'市场接单状态'}：
                 <span className={review.checks.marketStatus==='accepting'?'text-emerald-300':'text-amber-300'}>
                   {review.checks.marketStatus==='accepting'?(en?'Accepting':'接单中'):(en?'Paused / unknown':'暂停 / 待核实')}</span>
@@ -459,7 +460,8 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               <p>{en?'Onchain CTF balance':'链上 CTF 持仓'}：{review.checks.tokenBalanceStatus==='verified'?'已与 CLOB 余额核对一致':review.checks.tokenBalanceStatus==='mismatch'?'不一致，禁止交易':'未核实，禁止交易'}</p>
               <p>{en?'Available comparison':'快照差额'}：{showShares(Number(review.comparison.remainder)/1e6)}</p>
               {review.result.status==='review'&&<p>{en?'Expires':'订单到期'}：{new Date(review.result.expirationSec*1000).toLocaleString()}</p>}
-            </div>
+              </div>
+            </details>
           </div>}
 
 
@@ -468,7 +470,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
           </p>}
         </div>
 
-        <footer className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-t border-slate-700/35 ui-dialog-footer px-5 py-4">
+        <footer className="ui-dialog-footer ui-ticket-footer max-h-[50dvh] shrink-0 space-y-2 overflow-y-auto">
           {busy&&<div role="status" aria-live="polite" aria-busy="true" className="flex items-start gap-3 rounded-lg border border-indigo-400/50 bg-indigo-950/35 p-3 text-sm text-indigo-100">
             <span aria-hidden="true" className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-300 border-t-transparent"/>
             {submitStage?(()=>{
@@ -494,9 +496,9 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
                 className="ui-button-secondary px-4 py-2.5 text-sm disabled:opacity-40">
                 {en?'Recheck':'重新核验'}</button>}
             <button type="button" disabled={!signReady} onClick={()=>void execute()}
-              className="ui-button-trade min-w-[165px] flex-1 px-4 py-2.5 text-sm font-bold disabled:cursor-not-allowed">
+              className="ui-button-trade min-w-[165px] flex-1 px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed">
               {submitStage?<span className="inline-flex items-center justify-center gap-2">
-                <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"/>
+                <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"/>
                 {sellSubmitProgress(submitStage,language).title}
               </span>:lastSubmission?.asset===active&&!review?
                 (lastSubmission.outcome==='live'?(en?'SELL confirmed':'SELL 已挂单'):(en?'Awaiting verification':'待核对订单')):
