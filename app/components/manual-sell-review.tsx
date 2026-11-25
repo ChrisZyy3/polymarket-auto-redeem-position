@@ -360,7 +360,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
       onOpenOrders={()=>onOpenOrders(lastSubmission.asset)} onDismiss={()=>setLastSubmission(null)}/></div>}
     {message&&!active&&<p role="status" className="mx-4 my-3 break-all text-xs text-amber-200 sm:mx-6">{message}</p>}
 
-    {active&&activePosition&&<div className="fixed inset-0 z-[90] flex items-end justify-end bg-slate-950/70 backdrop-blur-sm lg:items-stretch"
+    {active&&activePosition&&<div className="fixed inset-0 z-[90] flex items-end justify-end ui-backdrop lg:items-stretch"
       onMouseDown={event=>{if(event.target===event.currentTarget&&!lock.current)leaveReview();}}>
       <aside ref={dialogRef} role="dialog" aria-modal="true" aria-label={en?'SELL order review':'SELL 卖单审核'}
         className="ui-dialog flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border lg:h-full lg:max-h-none lg:w-[560px] lg:rounded-l-2xl lg:rounded-tr-none">
@@ -416,23 +416,24 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               </p>)}
             </details>
           </div>
-          <div className="ui-inset p-4 text-xs">
-            <p className="font-semibold text-slate-100">{en?'Automatic safety verification':'自动安全核验 · 无需勾选'}</p>
-            <p className="mt-2 text-slate-300">
-              <span className={coverage?'text-emerald-300':'text-amber-300'}>{coverage?'✓':'○'}</span>{' '}
-              {en?'All Safe LIVE orders: ':'Safe 全部 LIVE 挂单：'}
-              {coverage?(en?'Verified, ':'已核实，')+(review?.checks.ordersCount??0)+(en?' orders':' 笔')
-                :(en?'Waiting for a complete, maker-verified CLOB read':'等待 CLOB 完整分页及 Maker 地址核验')}
-            </p>
-            <p className="mt-2 text-slate-300">
-              <span className={activeSettled?'text-emerald-300':'text-amber-300'}>{activeSettled?'✓':'○'}</span>{' '}
-              {en?'Estimated settlement date: ':'预计结算日期：'}{activePosition.endDate||'—'}
-              {' · '}{activeSettled?(en?'Matches live CLOB market metadata':'与 CLOB 市场元数据一致')
-                :(en?'Missing/mismatched market date; trading remains blocked':'市场日期缺失或不一致；禁止下单')}
-            </p>
-            {review&&<p className="mt-2 text-slate-500">{en?'Checked at ':'核验时间：'}{new Date(review.asOf).toLocaleTimeString()}
-              {' · '}{en?'Revalidated before and after wallet signature. Dates are estimates, not guaranteed resolution times.':'钱包签名前后均重新核验；该日期仍是估计值，不保证实际结算时刻。'}</p>}
-          </div>
+          <section className="ui-verification p-3.5 text-xs" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-slate-100">{en?'Automatic safety verification':'自动安全核验 · 无需勾选'}</p>
+              {busy?<span className="ui-pill">{en?'Checking…':'核验中…'}</span>
+                :coverage&&activeSettled&&review&&clock-review.asOf<60000?<span className="ui-pill ui-pill-success">{en?'Verified':'已核验'}</span>
+                :<span className="ui-pill ui-pill-warn">{en?'Needs review':'待核验'}</span>}
+            </div>
+            {coverage&&activeSettled?
+              <p className="mt-2 leading-5 text-slate-400">{en?'All Safe LIVE orders: ':'全部 LIVE 挂单：'}{review?.checks.ordersCount??0}
+                {en?' · Estimated settlement: ':' 笔 · 预计结算：'}{activePosition.endDate||'—'}</p>
+              :<div className="mt-2 space-y-1 leading-5 text-slate-400">
+                <p>{en?'Orders: ':'挂单：'}{coverage?(en?'Verified':'已核验'):(en?'Awaiting full CLOB read':'等待完整 CLOB 核验')}</p>
+                <p>{en?'Estimated settlement: ':'预计结算：'}{activePosition.endDate||'—'}
+                  {activeSettled?'':(en?' · Missing or mismatched market date':' · 日期缺失或不一致')}</p>
+                {review?.checks.marketEndDate&&!activeSettled&&<p>{en?'CLOB market date: ':'CLOB 市场日期：'}{review.checks.marketEndDate}</p>}
+              </div>}
+            <p className="mt-2 leading-5 text-slate-500">{en?'Dates are estimates. All conditions are rechecked before and after wallet signature.':'日期为估计值。钱包签名前后自动复核，无需手动确认。'}</p>
+          </section>
 
 
           {review&&<div className="space-y-3">
@@ -467,7 +468,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
           </p>}
         </div>
 
-        <footer className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-t border-slate-700/35 bg-slate-950/50 px-5 py-4">
+        <footer className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-t border-slate-700/35 ui-dialog-footer px-5 py-4">
           {busy&&<div role="status" aria-live="polite" aria-busy="true" className="flex items-start gap-3 rounded-lg border border-indigo-400/50 bg-indigo-950/35 p-3 text-sm text-indigo-100">
             <span aria-hidden="true" className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-300 border-t-transparent"/>
             {submitStage?(()=>{

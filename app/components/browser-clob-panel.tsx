@@ -108,7 +108,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
         setTime(Date.now());setBalance(null);setBalanceError("");
       }}
     />}
-  {orderCenterOpen&&<div className="fixed inset-0 z-[85] flex justify-end bg-slate-950/70 backdrop-blur-sm"
+  {orderCenterOpen&&<div className="fixed inset-0 z-[85] flex justify-end ui-backdrop"
     onMouseDown={e=>{if(e.target===e.currentTarget)setOrderCenterOpen(false);}}>
     <aside role="dialog" aria-modal="true" aria-label={en?'Order center':'订单中心'}
       className="ui-dialog flex h-full w-full max-w-[700px] flex-col overflow-hidden border-l">

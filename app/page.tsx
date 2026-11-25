@@ -32,6 +32,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { MarketTitle } from "@/app/components/market-title";
+import { ThemeSwitch } from "@/app/components/theme-switch";
 import { useConnection } from "wagmi";
 import { BrowserClobPanel } from "@/app/components/browser-clob-panel";
 import { SellPlanRow, getSellWorkspaceNumbers } from "@/app/components/sell-plan-row";
@@ -1022,28 +1023,30 @@ export default function Home() {
         * Dashboard Header Brand & Description
         * 顶部系统主标题与装饰标徽
         */}
-      <div className="ui-hero flex flex-col justify-between gap-5 px-5 py-6 sm:px-7 sm:py-7 md:flex-row md:items-center">
+      <div className="ui-hero flex flex-col justify-between gap-4 px-4 py-5 sm:px-6 sm:py-5 lg:flex-row lg:items-center">
         <div>
-          <div className="ui-eyebrow mb-3">
+          <div className="ui-eyebrow mb-2">
             <span className="ui-brand-icon"><Zap className="h-4 w-4" aria-hidden="true"/></span>
-            Polymarket Portfolio Analyzer
+            Polymarket · Portfolio
           </div>
-          <h1 className="max-w-3xl text-balance bg-gradient-to-r from-white via-slate-100 to-sky-200 bg-clip-text text-[1.7rem] font-bold leading-[1.2] tracking-[-0.035em] text-transparent sm:text-[2rem] md:text-[2.2rem]">
-            {isEnglish ? "Portfolio & Returns Monitor" : "自动持仓监控与收益看板"}
+          <h1 className="max-w-3xl text-balance text-[1.55rem] font-semibold leading-tight tracking-[-0.035em] text-slate-100 sm:text-[1.9rem]">
+            {isEnglish ? "Portfolio overview" : "持仓收益概览"}
           </h1>
-          <p className="mt-3 max-w-2xl text-[13px] leading-6 text-slate-400 sm:text-sm">
+          <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-400 sm:text-sm">
             {isEnglish
               ? "Estimate annualized returns to settlement at current prices, and flag low-APR, losing, and redeemable positions."
               : "按当前价格计算到期年化，快速识别低 APR、亏损和可赎回仓位。"}
           </p>
         </div>
-        <div className="ui-segmented self-start md:self-auto" aria-label={isEnglish ? "Language" : "语言"}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
+        <ThemeSwitch language={language} />
+        <div className="ui-segmented" aria-label={isEnglish ? "Language" : "语言"}>
           <Languages className="ml-2 h-4 w-4 text-cyan-400" aria-hidden="true" />
           <button
             type="button"
             onClick={() => changeLanguage("zh")}
             aria-pressed={!isEnglish}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${!isEnglish ? "bg-cyan-400 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${!isEnglish ? "font-semibold" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
           >
             中文
           </button>
@@ -1051,10 +1054,11 @@ export default function Home() {
             type="button"
             onClick={() => changeLanguage("en")}
             aria-pressed={isEnglish}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${isEnglish ? "bg-cyan-400 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${isEnglish ? "font-semibold" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
           >
             EN
           </button>
+        </div>
         </div>
       </div>
 
@@ -1075,7 +1079,6 @@ export default function Home() {
         
         {/* Search Address Input Card / 钱包地址查询输入卡片 */}
         <div className="ui-surface p-4 sm:p-5 lg:col-span-2">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/35 to-transparent"></div>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
               <Wallet className="h-4 w-4 text-cyan-400" aria-hidden="true" />
@@ -1163,7 +1166,6 @@ export default function Home() {
 
         {/* Global Warnings Parameter Card / 报警参数面板卡片 */}
         <div className="ui-surface p-4 sm:p-5">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/25 to-transparent"></div>
           <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-100">
             <Percent className="h-4 w-4 text-indigo-300" aria-hidden="true" />
             {isEnglish ? "Hold APR threshold" : "继续持有 APR 警报阈值"}
@@ -1216,28 +1218,24 @@ export default function Home() {
               label={isEnglish ? "Total portfolio value" : "资产总价值"}
               value={data ? `$${formatNumber(data.summary.totalBalance)}` : "—"}
               icon={<DollarSign className="h-4 w-4 text-cyan-400" />}
-              glowColor="cyan"
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
             <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
               value={data ? `$${formatNumber(data.summary.availableBalance)}` : "—"}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
-              glowColor="green"
               tooltip={isEnglish ? "Liquid pUSD available for trading" : "钱包中可用于买入市场的流动 pUSD 现金总额"}
             />
             <SummaryCard
               label={isEnglish ? "Position value" : "当前持仓市值"}
               value={data ? `$${formatNumber(data.summary.totalValue)}` : "—"}
               icon={<Activity className="h-4 w-4 text-indigo-400" />}
-              glowColor="purple"
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
             />
             <SummaryCard
               label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
               value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
               icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
-              glowColor="purple"
               tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
             />
       </div>
@@ -1279,7 +1277,6 @@ export default function Home() {
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
       <div className="ui-surface relative mt-7 overflow-hidden">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
 
         <div className="flex flex-col gap-4 border-b border-slate-700/35 bg-slate-900/30 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="min-w-0">
@@ -1794,25 +1791,16 @@ function SummaryCard({
   label,
   value,
   icon,
-  glowColor,
   tooltip,
 }: {
   label: string;
   value: string | number;
   icon?: React.ReactNode;
-  glowColor: "cyan" | "green" | "purple" | "red";
   tooltip?: string;
 }) {
-  const accents = {
-    cyan: "hover:border-cyan-500/35",
-    green: "hover:border-emerald-500/35",
-    purple: "hover:border-indigo-500/35",
-    red: "hover:border-fuchsia-500/35",
-  };
-
   return (
     <div
-      className={`ui-stat-card group/card flex min-h-[123px] min-w-0 flex-col justify-between p-4 sm:p-5 ${accents[glowColor]}`}
+      className="ui-stat-card group/card flex min-h-[123px] min-w-0 flex-col justify-between p-4 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 text-xs font-medium leading-5 text-slate-400">{label}</span>

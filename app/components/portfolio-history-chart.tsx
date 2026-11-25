@@ -191,8 +191,8 @@ export function PortfolioHistoryChart({
                 const value = chart.max - ratio * (chart.max - chart.min);
                 return (
                   <g key={ratio}>
-                    <line x1={PADDING.left} x2={WIDTH - PADDING.right} y1={y} y2={y} stroke="#1e293b" strokeWidth="1" />
-                    <text x={PADDING.left - 10} y={y + 4} fill="#64748b" fontSize="11" textAnchor="end">
+                    <line x1={PADDING.left} x2={WIDTH - PADDING.right} y1={y} y2={y} stroke="var(--ui-line)" strokeWidth="1" />
+                    <text x={PADDING.left - 10} y={y + 4} fill="var(--ui-muted)" fontSize="11" textAnchor="end">
                       {money(value)}
                     </text>
                   </g>
@@ -208,7 +208,7 @@ export function PortfolioHistoryChart({
                     x2={crossPoint.x}
                     y1={PADDING.top}
                     y2={HEIGHT - PADDING.bottom}
-                    stroke="#475569"
+                    stroke="var(--ui-line-strong)"
                     strokeWidth="1"
                     strokeDasharray="4 4"
                   />
@@ -217,14 +217,14 @@ export function PortfolioHistoryChart({
               {chart.points.length > 1 && (
                 <path
                   d={`${chart.points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")} L${chart.points.at(-1)!.x},${HEIGHT - PADDING.bottom} L${chart.points[0].x},${HEIGHT - PADDING.bottom} Z`}
-                  fill="#06b6d4"
+                  fill="var(--ui-chart)"
                   fillOpacity="0.08"
                 />
               )}
               <polyline
                 points={chart.points.map((point) => `${point.x},${point.y}`).join(" ")}
                 fill="none"
-                stroke="#22d3ee"
+                stroke="var(--ui-chart)"
                 strokeWidth="3"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -244,7 +244,7 @@ export function PortfolioHistoryChart({
                       onPointerDown={() => setSelectedIndex(index)}
                     />
                     {isSelected && (
-                      <circle cx={point.x} cy={point.y} r="9" fill="none" stroke="#22d3ee" strokeWidth="1.5" opacity="0.5" />
+                      <circle cx={point.x} cy={point.y} r="9" fill="none" stroke="var(--ui-chart)" strokeWidth="1.5" opacity="0.5" />
                     )}
                     {/* Focusable data point: roving tabindex + arrow key navigation
                         可聚焦数据点：roving tabindex 配合方向键、Home/End 导航 */}
@@ -253,8 +253,8 @@ export function PortfolioHistoryChart({
                       cx={point.x}
                       cy={point.y}
                       r={isSelected ? 5 : 3}
-                      fill="#0f172a"
-                      stroke="#67e8f9"
+                      fill="var(--ui-surface)"
+                      stroke="var(--ui-chart)"
                       strokeWidth="2"
                       tabIndex={isSelected ? 0 : -1}
                       role="button"
@@ -268,10 +268,10 @@ export function PortfolioHistoryChart({
                   </g>
                 );
               })}
-              <text x={PADDING.left} y={HEIGHT - 10} fill="#64748b" fontSize="11">
+              <text x={PADDING.left} y={HEIGHT - 10} fill="var(--ui-muted)" fontSize="11">
                 {shortDate(visible[0].recordedAt, language)}
               </text>
-              <text x={WIDTH - PADDING.right} y={HEIGHT - 10} fill="#64748b" fontSize="11" textAnchor="end">
+              <text x={WIDTH - PADDING.right} y={HEIGHT - 10} fill="var(--ui-muted)" fontSize="11" textAnchor="end">
                 {shortDate(visible.at(-1)!.recordedAt, language)}
               </text>
             </svg>
