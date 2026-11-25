@@ -14,7 +14,7 @@ test("overview emphasizes value and APR; sticky table stays one table",()=>{
  const page=readFileSync("app/page.tsx","utf8"),css=readFileSync("app/globals.css","utf8");
  const kpi=page.slice(page.indexOf('<section className="ui-kpi-grid"'),page.indexOf('<section className="ui-history-grid"'));
  assert.equal((kpi.match(/\n\s+primary\n/g)??[]).length,2);
- assert.ok(kpi.indexOf("Weighted combined hold APR")<kpi.indexOf("Available balance"));
+ assert.deepEqual([...kpi.matchAll(/label=\{isEnglish \? "([^"]+)"/g)].map(match=>match[1]), ["Total portfolio value","Weighted combined hold APR","Available balance","Position value"]);
  assert.match(page,/ui-table-viewport/);assert.match(css,/position:sticky; top:0/);
  assert.equal((page.match(/<table\b/g)??[]).length,1);
 });
@@ -24,4 +24,7 @@ test("estimated proceeds never bypass SELL safety",()=>{
  assert.match(review,/disabled=\{!signReady\}/);assert.match(review,/fresh.checks.ordersCoverageVerified/);
  assert.match(review,/final.checks.settlementDateVerified/);
  assert.doesNotMatch(review,/type="checkbox"|setCoverage|setSettlementDates/);
+ assert.equal((review.match(/onClick=\{\(\)=>void execute\(\)\}/g)??[]).length,1);
+ assert.equal((review.match(/client\.sign\(/g)??[]).length,1);
+ assert.equal((review.match(/client\.post\(/g)??[]).length,1);
 });
