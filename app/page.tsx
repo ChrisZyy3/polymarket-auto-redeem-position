@@ -848,7 +848,7 @@ export default function Home() {
           return (
             <span
               className={`flex min-w-24 items-center gap-1 ui-number font-semibold ${
-                isLow ? "text-rose-300" : "text-emerald-400"
+                holdApr === null || !Number.isFinite(holdApr) ? "text-slate-500" : isLow ? "text-amber-300" : "text-slate-100"
               }`}
             >
               {isLow && <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
@@ -1228,6 +1228,13 @@ export default function Home() {
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
             <SummaryCard
+              primary
+              label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
+              value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
+              icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
+              tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
+            />
+            <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
               value={data ? `$${formatNumber(data.summary.availableBalance)}` : "—"}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
@@ -1239,12 +1246,7 @@ export default function Home() {
               icon={<Activity className="h-4 w-4 text-indigo-400" />}
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
             />
-            <SummaryCard
-              label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
-              value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
-              icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
-              tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
-            />
+
       </section>
 
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
@@ -1373,7 +1375,7 @@ export default function Home() {
           aria-label={isEnglish ? "Scrollable positions table" : "可横向滚动的仓位明细表"}
           id="positions-table-content"
           hidden={!positionsExpanded}
-          className="overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400/70"
+          className="ui-table-viewport overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400/70"
         >
           <table className="ui-table ui-positions-table w-full border-collapse text-left tabular-nums" data-density={tableDensity} data-mode={tradeMode}>
             {tradeMode==='yield'?<>
@@ -1466,7 +1468,7 @@ export default function Home() {
             <thead><tr className="border-b border-slate-800 bg-slate-950/75 text-left text-xs text-slate-300">
               {(isEnglish?["Pick","Market / outcome","APR strategy","SELL limit","Shares / orders","Status / action"]:
                 ["选","市场 / 方向","APR 策略","SELL 限价","份额 / 挂单","状态 / 操作"])
-                .map(label=><th key={label} scope="col" className="whitespace-nowrap px-2 py-3 font-semibold">{label}</th>)}
+                .map((label,index)=><th key={label} data-column={["select","title","sellApr","sellPrice","sellShares","sellAction"][index]} scope="col" className="whitespace-nowrap px-3 py-3 font-semibold">{label}</th>)}
             </tr></thead>
             <tbody>
               {table.getRowModel().rows.map(row=>{

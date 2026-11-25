@@ -56,17 +56,17 @@ export function SellPlanRow({
   const lowHold=holdDecision==="consider_exit";
   const reserved=ordersReady&&openSell!==null&&openSell>0;
   return <tr data-selected={selected} className="ui-sell-row align-middle text-slate-200">
-    <td className="px-2 py-3">
+    <td data-column="select" className="px-2 py-3">
       <input type="checkbox" aria-label={(en?"Select ":"勾选 ")+position.title} checked={selected}
         disabled={position.redeemable} className="accent-cyan-300" onChange={e=>onSelect(e.target.checked)}/>
     </td>
-    <td className="ui-sell-market-cell px-3 py-3">
+    <td data-column="title" className="ui-sell-market-cell px-3 py-3">
       <MarketTitle title={position.title} outcome={position.outcome} language={language}
         marketUrl={position.eventSlug||position.slug?"https://polymarket.com/event/"+encodeURIComponent(position.eventSlug||position.slug||""):null}/>
     </td>
     <td className="min-w-[190px] px-3 py-3">
       <div className="flex items-center gap-2">
-        <span className={"ui-number text-sm font-semibold "+(lowHold?"text-amber-300":"text-emerald-300")}>{pct(position.holdApr)}</span>
+        <span className={"ui-number text-sm font-semibold "+(position.holdApr===null||!Number.isFinite(position.holdApr)?"text-slate-500":lowHold?"text-amber-300":"text-slate-100")}>{pct(position.holdApr)}</span>
         <span className="text-[11px] text-slate-500">{en?"Combined hold":"综合持有"}</span>
       </div>
       <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
@@ -91,7 +91,7 @@ export function SellPlanRow({
         </button>:
         <p className="mt-1.5 text-[11px] text-slate-500">{en?"Following global "+globalAprThreshold+"%":"跟随全局 "+globalAprThreshold+"%"}</p>}
     </td>
-    <td className="min-w-[115px] whitespace-nowrap px-2 py-3">
+    <td data-column="sellPrice" className="min-w-[115px] whitespace-nowrap px-3 py-3">
       {quote?<div>
         <p className="ui-number text-base font-semibold text-cyan-200 tabular-nums">{priceText}</p>
         <p className="mt-1 text-[11px] text-slate-400">{en?"APR at limit":"限价 Mark APR"} {plan?.priceAtLimitAprPercent===null||plan?.priceAtLimitAprPercent===undefined?"—":plan.priceAtLimitAprPercent.toFixed(2)+"%"}</p>
@@ -127,6 +127,7 @@ export function SellPlanRow({
         {position.redeemable?(en?"Redeemable":"可赎回"):
          !ordersReady?(en?"Dry run only":"仅模拟"):
          noUnreserved&&reserved?(en?"Already fully listed":"已全部挂单"):
+         !canReview?(en?"Review unavailable":"暂不可审核"):
          reserved?(en?"Existing LIVE SELL":"已有 LIVE SELL"):
          (en?"Ready for review":"可进入审核")}
       </p>

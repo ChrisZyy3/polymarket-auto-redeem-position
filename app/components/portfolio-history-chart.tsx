@@ -1,18 +1,15 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CalendarDays, LineChart } from "lucide-react";
 
 import { CardToggle } from "@/app/components/card-toggle";
 import type { PortfolioSnapshot } from "@/lib/portfolio-history";
+import { getPortfolioChartViewport, formatPortfolioAxisMoney } from "@/lib/portfolio-chart-layout";
 
 type Range = 30 | 90 | "all";
 type Language = "zh" | "en";
-
-const WIDTH = 800;
-const HEIGHT = 280;
-const PADDING = { top: 24, right: 24, bottom: 38, left: 68 };
 
 function money(value: number): string {
   return value.toLocaleString("en-US", {
@@ -40,6 +37,9 @@ export function PortfolioHistoryChart({
   const [range, setRange] = useState<Range>(30);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const plotRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState(() => getPortfolioChartViewport());
+  const {width: WIDTH, height: HEIGHT, padding: PADDING, compact} = viewport;
 
   const visible = useMemo(() => {
     if (range === "all" || snapshots.length === 0) return snapshots;
@@ -48,6 +48,23 @@ export function PortfolioHistoryChart({
     return snapshots.filter((snapshot) => Date.parse(snapshot.recordedAt) >= cutoff);
   }, [range, snapshots]);
 
+  const hasVisible = visible.length > 0;
+  useLayoutEffect(() => {
+    const element = plotRef.current;
+    if (!isExpanded || !element) return;
+    const measure = () => {
+      const next = getPortfolioChartViewport(element.clientWidth, element.clientHeight);
+      setViewport(previous => previous.width === next.width && previous.height === next.height ? previous : next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isExpanded, hasVisible]);
   const chart = useMemo(() => {
     if (visible.length === 0) return null;
     const values = visible.map((snapshot) => snapshot.totalBalance);
@@ -66,9 +83,10 @@ export function PortfolioHistoryChart({
       y: PADDING.top + ((max - snapshot.totalBalance) / (max - min)) * plotHeight,
     }));
     return { min, max, points };
-  }, [visible]);
+  }, [visible, viewport]);
 
-  const selected = selectedIndex === null ? visible.at(-1) : visible[selectedIndex];
+  const activeIndex = Math.min(Math.max(0, selectedIndex ?? visible.length - 1), visible.length - 1);
+  const selected = visible[activeIndex];
 
   // Roving tabindex refs so keyboard users can arrow through data points
   // 通过 ref 数组实现 roving tabindex，键盘用户可用方向键遍历数据点
@@ -76,7 +94,7 @@ export function PortfolioHistoryChart({
 
   function moveSelection(step: number | "first" | "last") {
     if (visible.length === 0) return;
-    const current = selectedIndex ?? visible.length - 1;
+    const current = activeIndex;
     const next =
       step === "first"
         ? 0
@@ -176,7 +194,7 @@ export function PortfolioHistoryChart({
               )}
             </div>
           </div>
-          <div className="ui-chart-plot w-full">
+          <div ref={plotRef} className="ui-chart-plot w-full">
             <svg
               viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
               className="h-full w-full overflow-visible"
@@ -193,14 +211,14 @@ export function PortfolioHistoryChart({
                   <g key={ratio}>
                     <line x1={PADDING.left} x2={WIDTH - PADDING.right} y1={y} y2={y} stroke="var(--ui-line)" strokeWidth="1" />
                     <text x={PADDING.left - 10} y={y + 4} fill="var(--ui-muted)" fontSize="11" textAnchor="end">
-                      {money(value)}
+                      {formatPortfolioAxisMoney(value, compact)}
                     </text>
                   </g>
                 );
               })}
               {(() => {
                 // Crosshair tracking the selected data point / 跟随选中数据点的十字准线
-                const crossPoint = chart.points[selectedIndex ?? chart.points.length - 1];
+                const crossPoint = chart.points[activeIndex];
                 if (!crossPoint) return null;
                 return (
                   <line
@@ -231,7 +249,7 @@ export function PortfolioHistoryChart({
               />
               {chart.points.map((point, index) => {
                 const snapshot = visible[index];
-                const isSelected = index === (selectedIndex ?? visible.length - 1);
+                const isSelected = index === activeIndex;
                 return (
                   <g key={snapshot.recordedAt}>
                     {/* Large transparent hit area for mouse and touch / 鼠标与触屏共用的透明热区 */}
