@@ -196,6 +196,7 @@ export default function Home() {
   const profileRequestVersion = useRef(0);
   const previousSigner = useRef<string | null>(null);
   const [data, setData] = useState<ApiResponse | null>(null);
+  const [loadedPortfolioAddress,setLoadedPortfolioAddress]=useState<string|null>(null);
   const [portfolioHistory, setPortfolioHistory] = useState<HistoryResponse | null>(null);
   const [dailyPositionHistory, setDailyPositionHistory] = useState<DailyPositionResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -911,6 +912,7 @@ export default function Home() {
       const {portfolio:json,history:historyJson,change:changeJson}=await fetchDashboardPortfolio<HistoryResponse,DailyPositionResponse>(addr,holdAprThreshold,DUST_POSITION_VALUE_USD);
       if (requestVersion !== queryRequestVersion.current) return;
       setData(json as ApiResponse);
+      setLoadedPortfolioAddress(addr);
       setPortfolioHistory(historyJson);
       setDailyPositionHistory(changeJson);
       pushHistory(addr);
@@ -1341,6 +1343,7 @@ export default function Home() {
 
         {tradeMode==='yield'&&<PositionFilters positions={positions} search={positionSearch} filter={positionFilter} threshold={holdAprThreshold} language={language} onSearch={value=>{setPositionSearch(value);setExpandedPositionKey(null);}} onFilter={value=>{setPositionFilter(value);setExpandedPositionKey(null);}}/>}
         <BrowserClobPanel profileAddress={profileAddress} queryAddress={address} positions={positions} language={language}
+          positionsAsOf={!loading&&data?Date.parse(data.fetchedAt):null} positionsWallet={data?loadedPortfolioAddress:null}
           activeMode={tradeMode} targetAprInputs={targetAprInputs} defaultTargetAprPercent={holdAprThreshold}
           selectedAssets={sellSelected} proposedQuantities={sellQuantities}
           onQuantityChange={(asset,value)=>setSellQuantities(old=>({...old,[asset]:value}))}
