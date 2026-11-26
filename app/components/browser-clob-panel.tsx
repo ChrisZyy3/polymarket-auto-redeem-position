@@ -28,6 +28,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
  const [orderCenterOpen,setOrderCenterOpen]=useState(false),[orderCenterAsset,setOrderCenterAsset]=useState<string|null>(null);
  const centerSeen=useRef(0);
  const [orderFilter,setOrderFilter]=useState<OrderFilter>("all");
+ const [snapshotIdentity,setSnapshotIdentity]=useState<string|null>(null);
  const [clock,setClock]=useState(Date.now);
  const [receipts,setReceipts]=useState<LocalOrderReceipt[]>([]);
  useEffect(()=>{
@@ -41,7 +42,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
   try{setReceipts(readLocalOrderReceipts(localStorage,profileAddress));}catch{setReceipts([]);}
   setClock(Date.now());
  },[time,orderCenterOpen,profileAddress]);
- useEffect(()=>{version.current++;balanceVersion.current++;creds.current=null;setOrders(null);setOrdersReady(false);setError("");setBusy(false);setTime(null);setBalance(null);setBalanceError("");setSelectedAsset("");setBalanceBusy(false);setOrderCenterOpen(false);setReadStep(null);onSnapshotChange({orders:null,ready:false});},[address,profileAddress,queryAddress,chainId]);
+ useEffect(()=>{version.current++;balanceVersion.current++;creds.current=null;setOrders(null);setOrdersReady(false);setSnapshotIdentity(null);setError("");setBusy(false);setTime(null);setBalance(null);setBalanceError("");setSelectedAsset("");setBalanceBusy(false);setOrderCenterOpen(false);setReadStep(null);onSnapshotChange({orders:null,ready:false});},[address,profileAddress,queryAddress,chainId]);
  useEffect(()=>{
    if(!orderCenterRequest||centerSeen.current===orderCenterRequest.serial)return;
    centerSeen.current=orderCenterRequest.serial;
@@ -57,6 +58,8 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
  },[orderCenterOpen]);
  if(!isConnected||!address||!profileAddress)return activeMode==='sell'?<p className="px-4 py-3 text-xs text-slate-400">{en?'Connect a Polygon wallet to load open orders and enable reviewed SELL.':'连接 Polygon 钱包后可读取挂单并进入 SELL 审核；未连接时仍可模拟报价。'}</p>:null;
  const matches=profileAddress.toLowerCase()===queryAddress.trim().toLowerCase();
+ const identity=address.toLowerCase()+":"+profileAddress.toLowerCase()+":"+String(chainId);
+ const snapshotMatches=matches&&snapshotIdentity===identity;
  async function read(){
   if(!address||!profileAddress||!matches||chainId!==137)return;
   const safe=getCreate2Address({from:"0xaacFeEa03eb1561C4e67d661e40682Bd20E3541b",salt:keccak256(encodeAbiParameters([{type:"address"}],[getAddress(address)])),bytecodeHash:"0x2bce2127ff07fb632d16c8347c4ebf501f4841168bed00d9e6ef715ddb6fcecf"});
@@ -70,7 +73,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
     if(current!==version.current)return;
     session=await deriveClobCredentials(address,signature,timestamp);if(current!==version.current)return;creds.current=session;setReadStep("orders");
    }
-   const snapshot=await fetchBrowserOpenOrders(session,address,profileAddress);if(current!==version.current)return;setOrders(snapshot);setOrdersReady(true);onSnapshotChange({orders:snapshot,ready:true,observedAt:Date.now()});setTime(Date.now());
+   const snapshot=await fetchBrowserOpenOrders(session,address,profileAddress);if(current!==version.current)return;setOrders(snapshot);setSnapshotIdentity(identity);setOrdersReady(true);onSnapshotChange({orders:snapshot,ready:true,observedAt:Date.now()});setTime(Date.now());
   }catch(e){if(current===version.current){creds.current=null;setOrdersReady(false);onSnapshotChange({orders,ready:false});setError(e instanceof Error?e.message:"unknown");}}
   finally{if(current===version.current){setBusy(false);setReadStep(null);}}
  }
@@ -90,8 +93,8 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
   maker_mismatch:en?"Order maker mismatch.":"订单所属 Safe 不匹配。",
   rate_limited:en?"CLOB request rate limited.":"CLOB 限流，请稍后重试。"
  };
- const currentOrders=orders??[];
- const intelligence=orderCenterOpen?analyzeOrders({orders,ordersReady:ordersReady&&!busy&&matches&&chainId===137,ordersAsOf:time,positions,positionsAsOf,positionsWallet,wallet:profileAddress,now:clock,targets:targetAprInputs,defaultTargetAprPercent,receipts}):null;
+ const currentOrders=snapshotMatches?(orders??[]):[];
+ const intelligence=orderCenterOpen?analyzeOrders({orders:snapshotMatches?orders:null,ordersReady:ordersReady&&!busy&&snapshotMatches&&chainId===137,ordersAsOf:time,positions,positionsAsOf,positionsWallet,wallet:profileAddress,now:clock,targets:targetAprInputs,defaultTargetAprPercent,receipts}):null;
  const filteredIds=new Set(filterOrderInsights(intelligence?.orders??[],orderFilter).map(o=>o.id));
  const activeFilter=intelligence?.ready?orderFilter:"all";
  const visibleOrders=currentOrders.filter(o=>(!orderCenterAsset||o.asset_id===orderCenterAsset)&&(activeFilter==="all"||filteredIds.has(o.id)));
@@ -124,7 +127,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
       onQuantityChange={onQuantityChange} reviewRequest={reviewRequest}
       onOpenOrders={asset=>{setOrderCenterAsset(asset);setOrderCenterOpen(true);}}
       onOrdersRefresh={next=>{
-        balanceVersion.current++;setBalanceBusy(false);setOrders(next);setOrdersReady(true);
+        balanceVersion.current++;setBalanceBusy(false);setOrders(next);setSnapshotIdentity(identity);setOrdersReady(true);
         onSnapshotChange({orders:next,ready:true,observedAt:Date.now()});
         setTime(Date.now());setBalance(null);setBalanceError("");
       }}
@@ -154,7 +157,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
         </div>
         {intelligence&&<OrderIntelligencePanel data={intelligence} language={language} filter={activeFilter} onFilter={value=>{setOrderCenterAsset(null);setOrderFilter(value);}}/>}
         <OpenOrdersTable orders={visibleOrders} positions={intelligence?.positionReady?positions:[]} language={language} insights={intelligence?.ready?intelligence.orders:undefined} snapshotReady={!!intelligence?.ready} filtered={!!orderCenterAsset||activeFilter!=="all"}/>
-        {orders&&<details className="ui-inset p-4 text-xs text-slate-300">
+        {snapshotMatches&&orders&&<details className="ui-inset p-4 text-xs text-slate-300">
           <summary className="cursor-pointer font-semibold text-slate-100">{en?'Advanced: compare CLOB balance':'高级核对 · CLOB 余额'}</summary>
           <p className="mt-2 text-amber-300">{en?'Balance shown is not executable quantity until validated.':'以下为只读快照差额，并非可执行份额；下单时仍需独立核查链上余额和授权。'}</p>
           <div className="mt-3 flex flex-wrap gap-2">

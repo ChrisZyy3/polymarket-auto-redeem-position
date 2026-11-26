@@ -7,7 +7,7 @@ import {matchingLocalReceipt,type LocalOrderReceipt} from "./local-order-receipt
 export const ORDER_SNAPSHOT_MAX_MS=300000;
 export const POSITION_SNAPSHOT_MAX_MS=600000;
 export const EXPIRING_WINDOW_MS=86400000;
-export type OrderIssue="expiring"|"deadline_elapsed"|"expiry_unknown"|"target_changed"|"below_floor"|"position_unavailable"|"settlement_unknown";
+export type OrderIssue="expiring"|"deadline_elapsed"|"expiry_unknown"|"target_changed"|"below_floor"|"position_unavailable"|"settlement_unknown"|"live_size_exhausted";
 export type OrderInsight={id:string;asset:string;side:"BUY"|"SELL";remaining:number;gross:number;partial:boolean;source:"local_verified"|"unknown";kind:"GTC"|"GTD"|"unknown";expirationMs:number|null;markApr:number|null;targetAprPercent:number|null;targetPrice:number|null;issues:OrderIssue[]};
 export type OrderGap={asset:string;title:string;outcome:string;shares:number;uncoveredValue:number|null;kind:"uncovered"|"oversubscribed"};
 export type OrderIntelligence={ready:boolean;positionReady:boolean;orders:OrderInsight[];sellGross:number|null;buyGross:number|null;coverage:number|null;gaps:OrderGap[];partialCount:number;expiringCount:number;reviewCount:number};
@@ -49,6 +49,7 @@ export function analyzeOrders(input:{
    const remaining=original-matched,gross=remaining*price,kind=o.order_type==="GTD"?"GTD":o.order_type==="GTC"?"GTC":"unknown";
    if(!finite(gross))return empty;
    const issues:OrderIssue[]=[],expirationMs=expiration(o);
+   if(remaining===0)issues.push("live_size_exhausted");
    if(kind==="GTD"){
      if(expirationMs===null)issues.push("expiry_unknown");
      else if(expirationMs<=now)issues.push("deadline_elapsed");

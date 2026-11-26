@@ -28,6 +28,7 @@ test("stale or wrong-wallet data stays unknown; never assume zero or terminal st
  const expired=analyzeOrders({...input,orders:[{...sell,expiration:String((now-1000)/1000)}]});
  assert.ok(expired.orders[0].issues.includes("deadline_elapsed"));assert.equal(expired.orders[0].remaining,75);
  assert.ok(analyzeOrders({...input,orders:[{...sell,expiration:undefined}]}).orders[0].issues.includes("expiry_unknown"));
+ assert.ok(analyzeOrders({...input,orders:[{...sell,size_matched:"100"}]}).orders[0].issues.includes("live_size_exhausted"));
  const over=analyzeOrders({...input,positions:[{...p,size:50}]});assert.equal(over.gaps[0].kind,"oversubscribed");assert.equal(over.coverage,1);
 });
 test("receipt provenance is exact, wallet scoped and not an external-source inference",()=>{
