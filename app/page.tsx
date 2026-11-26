@@ -1249,13 +1249,6 @@ export default function Home() {
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
             <SummaryCard
-              primary
-              label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
-              value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
-              icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
-              tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
-            />
-            <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
               value={formatUsd(data?.summary.availableBalance)}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
@@ -1266,6 +1259,13 @@ export default function Home() {
               value={formatUsd(data?.summary.totalValue)}
               icon={<Activity className="h-4 w-4 text-indigo-400" />}
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
+            />
+            <SummaryCard
+              primary
+              label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
+              value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
+              icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
+              tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
             />
 
       </section>
