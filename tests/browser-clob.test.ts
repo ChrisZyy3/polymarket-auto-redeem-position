@@ -31,3 +31,10 @@ test("conditional balance rejects invalid identifiers, payloads and upstream fai
  await assert.rejects(()=>fetchConditionalBalance(creds,signer,"123",(async()=>Response.json({balance:"5"})) as typeof fetch),/invalid_balance/);
  await assert.rejects(()=>fetchConditionalBalance(creds,signer,"123",(async()=>new Response("",{status:429})) as typeof fetch),/rate_limited/);
 });
+
+test("optional official expiration metadata is preserved without weakening account validation",async()=>{
+ const result=await fetchBrowserOpenOrders(creds,signer,funder,(async()=>Response.json({data:[{...order,order_type:"GTD",expiration:"1800000000",created_at:1799000000}],next_cursor:"LTE="})) as typeof fetch);
+ assert.equal(result[0].order_type,"GTD");assert.equal(result[0].expiration,"1800000000");assert.equal(result[0].created_at,1799000000);
+ const invalid=await fetchBrowserOpenOrders(creds,signer,funder,(async()=>Response.json({data:[{...order,expiration:"oops"}],next_cursor:"LTE="})) as typeof fetch);
+ assert.equal(invalid[0].expiration,undefined);
+});

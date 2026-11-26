@@ -5,6 +5,7 @@ import { usePublicClient, useWalletClient } from 'wagmi';
 import type { Address } from 'viem';
 import { fetchBrowserOpenOrders, type ClobCredentials, type ClobOrder } from '@/lib/browser-clob';
 import { observedSellShares } from '@/lib/order-review-status';
+import { rememberVerifiedSell } from '@/lib/local-order-receipts';
 import {
   indicativeUnreservedShares, nextReviewAsset, pendingAttemptKey, isCurrentPendingAttempt,
   sameSellIntent, matchingLiveSellOrder, matchingPendingOpenSell, persistedAcceptedOrder,
@@ -282,6 +283,8 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
                 const filled=Number(matched.size_matched)>0;
                 status(id,filled?'partially_filled':'open',undefined,response.orderId);
                 setLastSubmission({...receiptBase,outcome:'live',at:Date.now()});
+                // Optional local provenance only, never used by safety checks.
+                try{rememberVerifiedSell(localStorage,matched,Number(config.apr));}catch{/* Storage may be unavailable. */}
                 onOrdersRefresh?.(latest);
                 setMessage('');
                 if(batchIds.current?.includes(id)){
