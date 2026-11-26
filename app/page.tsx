@@ -1300,7 +1300,7 @@ export default function Home() {
             isEnglish,
           ) : emptyMetricValue}
           tooltip={[yesterdayRecordedAt ? formatShanghaiReference(yesterdayRecordedAt, language) : null, historyReference, dailyHistoryHint, historyHint].filter(Boolean).join(" · ")}
-          note={data && (portfolioHistory?.metrics.change1d == null) ? (isEnglish ? "Daily reference unavailable" : "今日或昨日数据不足") : undefined}
+          note={data ? (!portfolioHistory ? (isEnglish ? "History read unavailable" : "历史数据读取失败") : portfolioHistory.metrics.change1d == null ? (isEnglish ? "Daily reference unavailable" : "今日或昨日数据不足") : historyReference ? (isEnglish ? `Snapshot: ${historyReference}` : `快照：${historyReference}`) : undefined) : undefined}
           icon={<CalendarClock className="h-4 w-4 text-slate-400" />}
         />
         <HistoryMetric
@@ -1326,6 +1326,12 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
+        {data && !loading && !portfolioHistory && (
+          <p role="status" className="ui-balance-notice">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+            {isEnglish ? "Portfolio history could not be loaded. Analyze again to retry. Live holdings remain available." : "历史资产数据读取失败，请重新查询；实时持仓不受影响。"}
+          </p>
+        )}
         <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
