@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ColumnDef,
   type SortingState,
@@ -56,8 +56,9 @@ import type { EnrichedPosition } from "@/lib/types";
 interface Summary {
   totalPositions: number;
   totalValue: number;
-  totalBalance: number;
-  availableBalance: number;
+  totalBalance: number | null;
+  availableBalance: number | null;
+  balanceStatus: "ok" | "unavailable";
   avgHoldApr: number;
 }
 
@@ -153,6 +154,10 @@ function formatNumber(value: number | null | undefined, digits = 2): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+}
+
+function formatUsd(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? "$" + formatNumber(value) : "—";
 }
 
 function formatSignedChange(value: number, decimals: number): string {
@@ -442,7 +447,8 @@ export default function Home() {
     position.holdApr !== null && Number.isFinite(position.holdApr) &&
     position.holdApr * 100 <= holdAprThreshold
   ).length, [positions, holdAprThreshold]);
-  const totalAssetValue = data?.summary.totalBalance ?? 0;
+  const totalAssetValue = data?.summary.totalBalance ?? null;
+  const cashBalanceUnavailable = data !== null && (data.summary.balanceStatus === "unavailable" || !Number.isFinite(data.summary.availableBalance));
   const marketValues = useMemo(() => {
     const values = new Map<string, number>();
     positions.forEach((position) => {
@@ -768,10 +774,10 @@ export default function Home() {
         cell: ({ row, getValue }) => {
           const marketKey = row.original.conditionId || row.original.eventSlug || row.original.slug || row.original.asset;
           const marketValue = marketValues.get(marketKey) ?? 0;
-          const positionWeight = totalAssetValue > 0 ? marketValue / totalAssetValue : 0;
-          const isHighConcentration = positionWeight > 0.3;
-          const isConcentrated = positionWeight > 0.2;
-          const riskClass = isHighConcentration
+          const positionWeight = totalAssetValue !== null && Number.isFinite(totalAssetValue) && totalAssetValue > 0 ? marketValue / totalAssetValue : null;
+          const isHighConcentration = positionWeight !== null && positionWeight > 0.3;
+          const isConcentrated = positionWeight !== null && positionWeight > 0.2;
+          const riskClass = positionWeight === null ? "text-slate-500" : isHighConcentration
             ? "text-rose-400"
             : isConcentrated
               ? "text-amber-400"
@@ -1223,7 +1229,7 @@ export default function Home() {
             <SummaryCard
               primary
               label={isEnglish ? "Total portfolio value" : "资产总价值"}
-              value={data ? `$${formatNumber(data.summary.totalBalance)}` : "—"}
+              value={formatUsd(data?.summary.totalBalance)}
               icon={<DollarSign className="h-4 w-4 text-cyan-400" />}
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
@@ -1236,18 +1242,26 @@ export default function Home() {
             />
             <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
-              value={data ? `$${formatNumber(data.summary.availableBalance)}` : "—"}
+              value={formatUsd(data?.summary.availableBalance)}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
               tooltip={isEnglish ? "Liquid pUSD available for trading" : "钱包中可用于买入市场的流动 pUSD 现金总额"}
             />
             <SummaryCard
               label={isEnglish ? "Position value" : "当前持仓市值"}
-              value={data ? `$${formatNumber(data.summary.totalValue)}` : "—"}
+              value={formatUsd(data?.summary.totalValue)}
               icon={<Activity className="h-4 w-4 text-indigo-400" />}
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
             />
 
       </section>
+      {cashBalanceUnavailable && (
+        <p role="status" className="ui-balance-notice">
+          <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+          {isEnglish
+            ? "Cash balance temporarily unavailable. Total portfolio value and asset shares are unknown; positions and holding APR are still available. Analyze again to retry."
+            : "链上余额暂不可用，资产总价值及仓位占比暂无法确认。持仓市值和综合持有 APR 仍可查看，请重新查询。"}
+        </p>
+      )}
 
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
         <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
@@ -1808,7 +1822,7 @@ function SummaryCard({label, value, icon, tooltip, primary = false}: {
 }) {
   return (
     <div className="ui-stat-card ui-kpi-cell" data-primary={primary}>
-      <div className="ui-metric-label flex min-w-0 items-center gap-1.5">
+      <div className="ui-metric-label ui-kpi-label flex min-w-0 items-center gap-1.5">
         {icon && <span className="ui-kpi-icon shrink-0">{icon}</span>}
         <span className="min-w-0 flex-1">{label}</span>
         {tooltip && <details className="ui-kpi-info shrink-0"
@@ -1825,49 +1839,8 @@ function SummaryCard({label, value, icon, tooltip, primary = false}: {
           <p className="ui-kpi-tooltip">{tooltip}</p>
         </details>}
       </div>
-      <div className="mt-2 flex min-w-0 items-end"><AutoFitValue value={value} primary={primary} /></div>
+      <div className="ui-kpi-value-row mt-2 min-w-0"><span className="ui-number ui-kpi-value">{value}</span></div>
     </div>
   );
 }
 
-function AutoFitValue({ value, primary = false }: { value: string | number; primary?: boolean }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const valueRef = useRef<HTMLSpanElement>(null);
-  const baseSize = primary ? 34 : 28;
-  const [fontSize, setFontSize] = useState(baseSize);
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    const valueElement = valueRef.current;
-    if (!container || !valueElement) return;
-
-    const fitValue = () => {
-      const targetSize = Math.min(baseSize, Math.max(21, Math.floor(container.clientWidth / 5)));
-      valueElement.style.fontSize = `${targetSize}px`;
-      setFontSize(targetSize);
-      const availableWidth = container.clientWidth;
-      const contentWidth = valueElement.scrollWidth;
-      if (!availableWidth || contentWidth <= availableWidth) return;
-      const nextFontSize = Math.max(16, Math.floor((targetSize * availableWidth) / contentWidth));
-      valueElement.style.fontSize = `${nextFontSize}px`;
-      setFontSize(nextFontSize);
-    };
-
-    fitValue();
-    const observer = new ResizeObserver(fitValue);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [value, baseSize]);
-
-  return (
-    <div ref={containerRef} className="min-w-0 flex-1">
-      <span
-        ref={valueRef}
-        style={{ fontSize }}
-        className="ui-number ui-kpi-value block w-max max-w-full whitespace-nowrap"
-      >
-        {value}
-      </span>
-    </div>
-  );
-}

@@ -36,12 +36,25 @@ test("performance metrics span the page above the initially collapsed chart",()=
 
 test("KPI descriptions remain closed initially and cannot overlay the amount in their own card",()=>{
  const page=read("app/page.tsx"),css=read("app/globals.css");
- const card=page.slice(page.indexOf("function SummaryCard("),page.indexOf("function AutoFitValue("));
+ const card=page.slice(page.indexOf("function SummaryCard("));
  assert.match(card,/<details className="ui-kpi-info shrink-0"/);
  assert.doesNotMatch(card,/<details[^>]*\sopen(?:\s|=|>)/);
  assert.match(card,/onBlur=/);assert.match(card,/event.key === "Escape"/);
- assert.match(card,/<AutoFitValue value=\{value\}/);
- assert.match(page,/formatNumber\(data.summary.availableBalance\)/);
+ assert.match(card,/className="ui-number ui-kpi-value">\{value\}/);
+ assert.match(page,/formatUsd\(data\?\.summary.availableBalance\)/);
  assert.match(css,/\.ui-kpi-info:not\(\[open\]\) > \.ui-kpi-tooltip \{ display: none; \}/);
  assert.match(css,/\.ui-kpi-tooltip \{[^}]*bottom: calc\(100% \+ 6px\); top: auto;/);
+});
+
+test("all four KPI values inherit one responsive font size and weight",()=>{
+ const page=read("app/page.tsx"),css=read("app/globals.css");
+ assert.doesNotMatch(page,/AutoFitValue|const baseSize = primary/);
+ assert.match(css,/\.ui-kpi-value \{[^}]*font-size: var\(--ui-kpi-font-size\); font-weight: 600;/);
+ assert.doesNotMatch(css,/\.ui-kpi-cell\[data-primary="true"\] \.ui-kpi-value/);
+ assert.match(css,/--ui-kpi-font-size: clamp\(20px, 2\.2vw, 28px\)/);
+ assert.match(css,/--ui-kpi-font-size: clamp\(18px, 5\.5vw, 24px\)/);
+ assert.match(css,/\.ui-kpi-cell \{[^}]*justify-content:space-between/);
+ assert.match(page,/const positionWeight = totalAssetValue !== null[^\n]*: null;/);
+ assert.match(page,/cashBalanceUnavailable &&/);
+ assert.match(page,/链上余额暂不可用/);
 });
