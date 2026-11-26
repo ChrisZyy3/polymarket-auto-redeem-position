@@ -26,3 +26,9 @@
 - Cash is on-chain pUSD before BUY order reservations. Redeemable mark value is not actual redemption or available cash. No sum of hypothetical mutually exclusive winning payouts.
 - Native P/L uses public GET /v2/user-pnl with interval=all and fidelity=1d. Validate wallet, point timestamps and numeric fields. Keep only the latest 40 days of UTC daily grid observations for exact 30-day baselines; discard irregular intraday trailing points. Null remains unavailable. Across wallets align exact observation timestamps, with complete selected wallet coverage, and compute 1/7/30-day changes only on exact matching baselines. Display actual source timestamps and stale observations; do not double count overlapping components, derive investment returns from raw asset change, or claim audited accounting/TWR.
 - No new dependency, wallet auth, order signing, cancellation or automated trade. Manual refresh only; the clock updates displayed time windows locally.
+
+## Collapsible dashboard cards
+- Every top-level content card has an independent, keyboard-accessible collapse control and compact summary where useful. Related four-cell KPI and performance grids are treated as one card each, to retain aligned values rather than attach controls to every number.
+- Remember expanded/collapsed preferences per card and page in browser localStorage; default open for content cards, default closed for the existing history chart. Storage failure does not affect the dashboard.
+- Collapsed content uses hidden (with explicit CSS) rather than unmounting forms/tables. Searches, account selection, periods and drafts remain intact. No new API read, wallet signature, order or permission change is initiated by toggles.
+- Positions keep the existing trading drawer mounted and outside hidden content; collapse hides the controls/table only, not an active review/order dialog. Modal verification and status warnings are not collapsible safety checks.

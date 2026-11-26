@@ -2,6 +2,7 @@
 import {useMemo,useState} from "react";
 import {combineNativePnl,nativePnlPeriod,type NativePnlSeries,type PnlField,type PnlPeriod} from "@/lib/native-pnl";
 import {formatUsd} from "@/lib/dashboard-format";
+import {CollapsibleCard} from "./collapsible-card";
 type Lang="zh"|"en";
 const labels:Record<PnlField,[string,string]>={economic_pnl:["经济盈亏","Economic P/L"],realized_pnl:["已实现盈亏","Realized P/L"],unrealized_pnl:["未实现盈亏","Unrealized P/L"],cashflow_net:["净资金流","Net cash flow"],deposits:["充值","Deposits"],withdrawals:["提现","Withdrawals"],reward_income:["奖励收入","Reward income"],yield_income:["收益收入","Yield income"],maker_rebate:["Maker 返佣","Maker rebate"],taker_rebate:["Taker 返佣","Taker rebate"],fees_paid:["净费用（退费减收费）","Net fees (refunds − charges)"]};
 const stamp=(ts:number,lang:Lang)=>new Date(ts*1000).toLocaleString(lang==="en"?"en-GB":"zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
@@ -13,9 +14,9 @@ export function NativePnlPanel({series,requested,language,now}:{series:NativePnl
  const latest=points.at(-1),period=nativePnlPeriod(points,days);
  const rows:PnlField[]=expanded?["economic_pnl","realized_pnl","unrealized_pnl","cashflow_net","reward_income","yield_income","maker_rebate","taker_rebate","fees_paid","deposits","withdrawals"]:["economic_pnl","realized_pnl","unrealized_pnl","cashflow_net","reward_income","yield_income","maker_rebate"];
  const stale=latest&&now-latest.timestamp*1000>48*3600000;
- return <section className="ui-surface ui-maturity-section">
+ return <CollapsibleCard cardId="maturity.pnl" title={en?"Investment P/L · native accounting":"投资收益 · 原生会计数据"} language={language} summary={(en?days+"d economic P/L ":days+"日经济盈亏 ")+signed(period?.values.economic_pnl)} className="ui-maturity-section ui-card-padded">
   <header className="flex flex-wrap items-start justify-between gap-3">
-   <div><h2 className="ui-section-title">{en?"Investment P/L · native accounting":"投资收益 · 原生会计数据"}</h2><p className="ui-risk-note mt-1">{en?"Polymarket Data API v2 /user-pnl · UTC daily grid":"Polymarket Data API V2 /user-pnl · UTC 日频累计观察值"}</p></div>
+   <div><p className="ui-risk-note mt-1">{en?"Polymarket Data API v2 /user-pnl · UTC daily grid":"Polymarket Data API V2 /user-pnl · UTC 日频累计观察值"}</p></div>
    <div role="group" aria-label={en?"P/L period":"收益周期"} className="ui-segmented">{([1,7,30] as const).map(d=><button key={d} type="button" className="px-3 py-2 text-xs" aria-pressed={days===d} onClick={()=>setDays(d)}>{d}{en?"d":"日"}</button>)}</div>
   </header>
   <p className="ui-risk-note mt-3">{en?"Available wallet series":"已读取有效钱包序列"}：{series.filter(s=>s.points.length>0).length}/{requested} · {en?"Common observations":"共同时间点"}：{points.length}</p>
@@ -33,5 +34,5 @@ export function NativePnlPanel({series,requested,language,now}:{series:NativePnl
   </div>
   <button type="button" className="ui-button-quiet mt-3 px-3 py-2 text-xs" aria-expanded={expanded} onClick={()=>setExpanded(x=>!x)}>{expanded?(en?"Fewer fields":"收起明细"):(en?"All accounting fields":"查看全部会计明细")}</button>
   <p className="ui-risk-note mt-3">{en?"Period values use exact UTC daily grid observations; trailing irregular intraday points are excluded; no interpolation or guessed flow adjustment. Components may overlap; do not add them to economic P/L. Native data is not an audited statement or a time-weighted return.":"周期变化取 UTC 日频累计观察值的差，排除不规则的日内尾点；不插值、不猜测充值提现调整。各盈亏字段可能重叠，不与经济盈亏重复加总；原生数据不是审计报表，也不是时间加权收益率。"}</p>
- </section>;
+ </CollapsibleCard>;
 }

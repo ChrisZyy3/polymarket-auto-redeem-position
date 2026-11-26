@@ -2,6 +2,7 @@
 import {useEffect,useMemo,useState} from "react";
 import {ThemeSwitch} from "@/app/components/theme-switch";
 import {SummaryCard} from "@/app/components/summary-card";
+import {CollapsibleCard} from "@/app/components/collapsible-card";
 import {MaturityLadder} from "@/app/components/maturity-ladder";
 import {NativePnlPanel} from "@/app/components/native-pnl-panel";
 import {formatUsd,shortenAddress} from "@/lib/dashboard-format";
@@ -65,7 +66,7 @@ export function MaturityWorkspace({addresses,initialAddress}:{addresses:string[]
    <div><p className="ui-eyebrow">PolyYield · Maturity & Analytics</p><h1 className="ui-page-title">{en?"Maturity & investment P/L":"资金日历与投资收益"}</h1><p className="ui-page-description mt-1">{en?"Read-only capital scheduling and native P/L.":"只读资金期限管理与原生收益分析。"}</p></div>
    <div className="flex flex-wrap items-center gap-2"><a className="ui-button-secondary px-3 py-2 text-xs" href={scope==="all"?"/accounts":"/?address="+encodeURIComponent(scope)}>{en?"Portfolio":"资产管理"}</a><ThemeSwitch language={language}/><button type="button" className="ui-button-secondary px-3 py-2 text-xs" onClick={changeLanguage}>{en?"中文":"EN"}</button><button type="button" className="ui-button-primary px-3 py-2 text-xs" disabled={loading||!requested.length} onClick={()=>setRevision(n=>n+1)}>{loading?(en?"Loading…":"读取中…"):(en?"Refresh":"刷新数据")}</button></div>
   </header>
-  <section className="ui-surface ui-maturity-section">
+  <CollapsibleCard cardId="maturity.accounts" title={en?"Account scope & data status":"账户范围与数据状态"} language={language} summary={(scope==="all"?(en?"All Accounts":"全部账户"):shortenAddress(scope))+" · "+portfolios.length+"/"+requested.length} className="ui-maturity-section ui-card-padded">
    <div className="flex flex-wrap items-center justify-between gap-3"><label className="ui-metric-label flex flex-wrap items-center gap-2">{en?"Account scope":"账户范围"}<select className="ui-input min-w-[150px] px-3 py-2 text-sm" value={scope} onChange={e=>setScope(e.target.value)}><option value="all">{en?"All Accounts":"全部账户"}</option>{options.map(a=><option key={a} value={a}>{shortenAddress(a)}</option>)}</select></label><p role="status" className="ui-risk-note">{en?"Positions":"持仓"} {portfolios.length}/{requested.length} · P/L {pnl.filter(s=>s.points.length>0).length}/{requested.length}</p></div>
    {requested.length===0&&<p className="ui-balance-notice" role="status">{en?"No tracked wallets are configured.":"未能读取预设钱包，请从单钱包 Dashboard 进入。"}</p>}
    {requested.length>0&&<div className="ui-maturity-account-status mt-3">{requested.map(a=>{
@@ -75,13 +76,15 @@ export function MaturityWorkspace({addresses,initialAddress}:{addresses:string[]
    {!complete&&!loading&&requested.length>0&&<p role="status" className="ui-balance-notice">{en?"At least one portfolio failed; combined maturity totals are unavailable. Individual verified rows remain visible.":"至少一个账户持仓读取失败，组合期限总额暂不可用；仍可查看成功读取的仓位。"}</p>}
    {oldest!==null&&latest!==null&&<p className="ui-risk-note mt-3">{en?"Position retrieval window":"持仓读取时间"}：{timestamp(oldest)}{oldest!==latest?" → "+timestamp(latest):""} {en?"BJT":"北京时间"} · {en?"Sequential snapshots, not atomic":"顺序查询，非同一原子快照"}</p>}
    {stale&&<p role="status" className="ui-balance-notice">{en?"Some holdings were retrieved over 10 minutes ago; refresh before using the estimates.":"部分持仓快照超过10分钟，请刷新后再使用期限估算。"}</p>}
-  </section>
+  </CollapsibleCard>
+  <CollapsibleCard cardId="maturity.assets" title={en?"Estimated maturity exposure":"预计到期概览"} language={language} summary={(en?"7d ":"7天内 ")+formatUsd(summary?.due7)} className="ui-card-kpis">
   <section className="ui-kpi-grid" aria-label={en?"Estimated maturity exposure":"预计期限市值"}>
    <SummaryCard primary label={en?"Due within 7d · mark":"7天内预计到期市值"} value={formatUsd(summary?.due7)} tooltip={en?"Mark value of positions with estimated end times in the next rolling 7 days. Not cash.":"未来滚动7天内预计日期的当前仓位市值，不是到账资金。"}/>
    <SummaryCard label={en?"Due within 14d · mark":"14天内预计到期市值"} value={formatUsd(summary?.due14)}/>
    <SummaryCard label={en?"Due within 30d · mark":"30天内预计到期市值"} value={formatUsd(summary?.due30)}/>
    <SummaryCard label={en?"API redeemable · mark":"API可赎回仓位市值"} value={formatUsd(summary?.redeemableMark)} tooltip={en?"API flag and marked value only; actual redemption is not verified.":"仅按API可赎回标记及当前估值统计，未核实实际赎回到账。"} />
   </section>
+  </CollapsibleCard>
   <p className="ui-risk-note mt-2">{en?"7 / 14 / 30-day tiles are cumulative and overlap. Redeemable is separate. Archived/inactive and combo positions outside the existing OPEN endpoint are not included.":"7 / 14 / 30天卡片为累计区间，不能相加；可赎回单列。沿用 OPEN 基础仓位接口范围，不含接口未返回的归档、非活跃市场或组合仓位。"}</p>
   <MaturityLadder summary={summary} rows={rows} now={clock} language={language} partial={!complete}/>
   <NativePnlPanel series={pnl} requested={requested.length} language={language} now={clock}/>

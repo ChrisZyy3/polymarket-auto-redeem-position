@@ -1,6 +1,7 @@
 "use client";
 import {useMemo,useState} from "react";
 import {formatUsd,formatNumber,formatPercent,shortenAddress} from "@/lib/dashboard-format";
+import {CollapsibleCard} from "./collapsible-card";
 import {MATURITY_BUCKETS,maturityBucket,type MaturityBucket,type MaturityRow,type MaturitySummary} from "@/lib/portfolio-maturity";
 type Lang="zh"|"en";
 const labels:Record<MaturityBucket,[string,string]>={d7:["7天内","Within 7d"],d14:["7–14天","7–14d"],d30:["14–30天","14–30d"],d60:["30–60天","30–60d"],later:["60天以上","Over 60d"],past:["已过预计日期","Past estimated date"],unknown:["日期待核实","Date unknown"],redeemable:["API标记可赎回","API redeemable"]};
@@ -18,8 +19,8 @@ export function MaturityLadder({summary,rows,now,language,partial}:{summary:Matu
  },[rows,filter,search,now]);
  const max=Math.max(0,...(summary?.buckets??[]).map(b=>b.markValue??0));
  return <>
-  <section className="ui-surface ui-maturity-section">
-   <header className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="ui-section-title">{en?"Maturity ladder":"资金到期分布"}</h2><p className="ui-risk-note mt-1">{en?"Disjoint rolling windows · current marked exposure, not cash proceeds":"不重叠的滚动期限区间 · 以当前市值计，并非预计到账金额"}</p></div><span className="ui-pill">{en?"Estimated dates":"预计日期"}</span></header>
+  <CollapsibleCard cardId="maturity.ladder" title={en?"Maturity ladder":"资金到期分布"} language={language} summary={(en?"30d ":"30天内 ")+formatUsd(summary?.due30)} className="ui-maturity-section ui-card-padded">
+   <header className="flex flex-wrap items-start justify-between gap-2"><div><p className="ui-risk-note mt-1">{en?"Disjoint rolling windows · current marked exposure, not cash proceeds":"不重叠的滚动期限区间 · 以当前市值计，并非预计到账金额"}</p></div><span className="ui-pill">{en?"Estimated dates":"预计日期"}</span></header>
    <div className="ui-maturity-bars mt-4" role="group" aria-label={en?"Filter positions by maturity":"按期限筛选仓位"}>
     {MATURITY_BUCKETS.map(key=>{
      const b=summary?.buckets.find(item=>item.key===key),value=b?.markValue??null;
@@ -37,9 +38,9 @@ export function MaturityLadder({summary,rows,now,language,partial}:{summary:Matu
      <div><p className="ui-metric-label">{en?"Position mark value":"持仓总市值"}</p><p className="ui-risk-value">{formatUsd(summary?.totalMark)}</p><p className="ui-risk-note">{en?"All returned open positions, including dust":"API 返回的全部 OPEN 仓位（含小额）"}</p></div>
    </div>
    <p className="ui-risk-note mt-3">{en?"An expired estimate is not a resolution. Redeemable mark value is not verified cash; outcome, oracle disputes and redemption may delay or reduce proceeds. Market end-date estimates use ET end of day; dates displayed in Beijing time.":"超过预计日期不等于已经结算；可赎回市值不是已到账现金。结果、预言机争议及赎回均可能影响到账时间或金额。市场日期按美东当日结束估算，展示为北京时间。"}</p>
-  </section>
-  <section className="ui-surface ui-maturity-section overflow-hidden">
-   <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="ui-section-title">{en?"Position maturity schedule":"仓位到期日历"} · {visible.length}</h2><p className="ui-risk-note mt-1">{partial?(en?"Partial data: available wallets only":"部分账户数据，仅展示成功读取的仓位"):(en?"Wallet-attributed, includes small positions":"保留钱包归属，包含小额仓位")}</p></div>
+  </CollapsibleCard>
+  <CollapsibleCard cardId="maturity.schedule" title={en?"Position maturity schedule":"仓位到期日历"} language={language} summary={visible.length+" / "+rows.length+" "+(en?"positions":"个仓位")} className="ui-maturity-section ui-card-padded overflow-hidden">
+   <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="ui-risk-note mt-1">{partial?(en?"Partial data: available wallets only":"部分账户数据，仅展示成功读取的仓位"):(en?"Wallet-attributed, includes small positions":"保留钱包归属，包含小额仓位")}</p></div>
     <div className="flex flex-wrap items-center gap-2"><select className="ui-input px-2 py-2 text-xs" aria-label={en?"Maturity filter":"期限筛选"} value={filter} onChange={e=>setFilter(e.target.value as MaturityBucket|"all")}><option value="all">{en?"All maturities":"全部期限"}</option>{MATURITY_BUCKETS.map(k=><option key={k} value={k}>{labels[k][en?1:0]}</option>)}</select><input className="ui-input px-3 py-2 text-xs" aria-label={en?"Search positions":"搜索仓位"} placeholder={en?"Search market or wallet":"搜索市场或钱包"} value={search} onChange={e=>setSearch(e.target.value)}/></div>
    </header>
    <div className="ui-table-viewport overflow-auto mt-3" role="region" aria-label={en?"Position maturity table":"仓位到期表"} tabIndex={0}>
@@ -58,6 +59,6 @@ export function MaturityLadder({summary,rows,now,language,partial}:{summary:Matu
      })}{!visible.length&&<tr><td colSpan={7} className="p-8 text-center ui-risk-note">{partial?(en?"No verified matching positions yet":"暂无已核实的匹配仓位"):(en?"No matching positions":"没有匹配的仓位")}</td></tr>}</tbody>
     </table>
    </div>
-  </section>
+  </CollapsibleCard>
  </>;
 }

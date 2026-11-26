@@ -40,6 +40,7 @@ import type { ClobOrder } from "@/lib/browser-clob";
 import type { SellReviewRequest } from "@/app/components/manual-sell-review";
 import { WalletConnectPanel } from "@/app/components/wallet-connect-panel";
 import { CardToggle } from "@/app/components/card-toggle";
+import { CollapsibleCard, useCardExpanded } from "@/app/components/collapsible-card";
 import { PortfolioHistoryChart } from "@/app/components/portfolio-history-chart";
 import { calculateDailyPriceChange, type DailyPositionPoint } from "@/lib/position-change";
 import type { PortfolioHistoryMetrics, PortfolioSnapshot } from "@/lib/portfolio-history";
@@ -206,7 +207,7 @@ export default function Home() {
   const [history, setHistory] = useState<string[]>([]);
   const [holdAprThreshold, setHoldAprThreshold] = useState(DEFAULT_HOLD_APR_THRESHOLD);
   const [language, setLanguage] = useState<Language>("zh");
-  const [positionsExpanded, setPositionsExpanded] = useState(true);
+  const [positionsExpanded, setPositionsExpanded] = useCardExpanded("portfolio.positions");
   const [tradeMode,setTradeMode]=useState<'yield'|'sell'>('yield');
   const [sellSelected,setSellSelected]=useState<string[]>([]);
   const [sellQuotesRefreshing,setSellQuotesRefreshing]=useState(false);
@@ -1032,7 +1033,8 @@ export default function Home() {
         * Search Bar & Configurations Container
         * 地址检索框与年化告警阈值调节面板
         */}
-      <section className="ui-account-grid ui-surface" aria-label={isEnglish?"Account workspace":"账户工作区"}>
+      <CollapsibleCard cardId="portfolio.account" title={isEnglish?"Account workspace":"账户工作区"} language={language} summary={address.trim()?shortenAddress(address.trim())+" · "+holdAprThreshold+"%":holdAprThreshold+"%"} className="ui-card-account">
+      <section className="ui-account-grid" aria-label={isEnglish?"Account workspace":"账户工作区"}>
         
         {/* Search Address Input Card / 钱包地址查询输入卡片 */}
         <div className="ui-account-main min-w-0">
@@ -1161,6 +1163,7 @@ export default function Home() {
           </div>
         </div>
       </section>
+      </CollapsibleCard>
 
       {/* 
         * Error prompt feedback overlay
@@ -1180,6 +1183,7 @@ export default function Home() {
         * 账户总体业绩卡片与统计分析结果：查询前保留完整页面骨架
         */}
       {/* Dashboard Summary Statistics Cards Grid / 指标概览区块 */}
+      <CollapsibleCard cardId="portfolio.assets" title={isEnglish?"Asset summary":"资产概览"} language={language} summary={formatUsd(data?.summary.totalBalance)+" · APR "+formatPercent(data?.summary.avgHoldApr)} className="ui-card-kpis">
       <section className="ui-kpi-grid" aria-label={isEnglish?"Asset summary":"资产概览"}>
             <SummaryCard
               primary
@@ -1209,6 +1213,7 @@ export default function Home() {
             />
 
       </section>
+      </CollapsibleCard>
       {cashBalanceUnavailable && (
         <p role="status" className="ui-balance-notice">
           <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -1220,7 +1225,8 @@ export default function Home() {
 
       {data && data.summary.totalValue===null && <p role="status" className="ui-balance-notice">{isEnglish?"One or more position valuations are missing. Total assets and exposure ratios are unavailable.":"部分仓位估值缺失，持仓市值、资产总额和集中度暂不可用。"}</p>}
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
-        <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
+        <CollapsibleCard cardId="portfolio.performance" title={isEnglish?"Performance":"收益表现"} language={language} summary={(isEnglish?"Yesterday ":"较昨日 ")+formatHistoryChange(portfolioHistory?.metrics.change1d,portfolioHistory?.metrics.balanceChange1d,isEnglish).split("\n")[0]} className="ui-card-performance">
+        <div className="ui-history-metrics" role="group" aria-labelledby="performance-summary-title">
           <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
           label={firstDayLabel ? (isEnglish ? `Since ${firstDayLabel} / Ann.` : `${firstDayLabel}以来变化 / 年化`) : (isEnglish ? "Change since first record" : "记录以来变化 / 年化")}
@@ -1267,6 +1273,7 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
+        </CollapsibleCard>
         {data && !loading && !portfolioHistory && (
           <p role="status" className="ui-balance-notice">
             <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -1279,7 +1286,7 @@ export default function Home() {
       {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={address} language={language}/>}
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
-      <div className="ui-surface ui-position-workspace relative overflow-hidden">
+      <div className="ui-surface ui-position-workspace relative overflow-hidden ui-collapsible-positions" data-expanded={positionsExpanded}>
 
         <div className="ui-section-toolbar flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
@@ -1287,6 +1294,7 @@ export default function Home() {
               <Activity className="h-5 w-5 text-cyan-400" aria-hidden="true" />
               {isEnglish ? "Positions & Trading" : "仓位与交易"}
             </h2>
+            <div className="ui-position-expanded-only">
             <p className="mt-1 text-xs leading-5 text-slate-400">
               {isEnglish
                 ? "One position table. Switch between performance and SELL planning; signing always requires a fresh review."
@@ -1310,21 +1318,22 @@ export default function Home() {
             <p className="mt-1.5 text-[11px] text-slate-500 md:hidden">
               {isEnglish ? "Swipe horizontally to view more columns" : "左右滑动查看完整仓位数据"}
             </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs lg:justify-end">
-             <div role="group" aria-label={isEnglish?"Position table mode":"仓位表模式"} className="ui-segmented">
+             <div role="group" aria-label={isEnglish?"Position table mode":"仓位表模式"} className="ui-segmented ui-position-expanded-only">
                <button type="button" aria-pressed={tradeMode==='yield'} onClick={()=>{setTradeMode('yield');setPositionsExpanded(true);}}
                  className={tradeMode==='yield'?"rounded-md bg-cyan-500/20 px-3 py-2 font-semibold text-cyan-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"Holdings & yield":"持仓收益"}</button>
                <button type="button" aria-pressed={tradeMode==='sell'} onClick={()=>{setTradeMode('sell');setPositionsExpanded(true);}}
                  className={tradeMode==='sell'?"rounded-md bg-indigo-500/20 px-3 py-2 font-semibold text-indigo-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"SELL planning":"卖出规划"}</button>
              </div>
-            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented hidden sm:inline-flex">
+            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented hidden sm:inline-flex ui-position-expanded-only">
               <button type="button" aria-pressed={tableDensity==="comfortable"} onClick={()=>changeTableDensity("comfortable")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Roomy":"舒适"}</button>
               <button type="button" aria-pressed={tableDensity==="compact"} onClick={()=>changeTableDensity("compact")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Compact":"紧凑"}</button>
             </div>
             <button type="button" disabled={!isConnected||!profileAddress||profileAddress.toLowerCase()!==address.trim().toLowerCase()} onClick={()=>openOrderCenter()}
               title={!isConnected?(isEnglish?"Connect wallet first":"请先连接钱包"):undefined}
-              className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-not-allowed">
+              className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-not-allowed ui-position-expanded-only">
               {isEnglish?"Order center":"订单中心"} · {clobSnapshot.orders?.length??"—"}
             </button>
             <span className="ui-pill">
@@ -1340,14 +1349,16 @@ export default function Home() {
         </div>
 
 
+        <div className="ui-position-expanded-only">
         {tradeMode==='yield'&&<PositionFilters positions={positions} search={positionSearch} filter={positionFilter} threshold={holdAprThreshold} language={language} onSearch={value=>{setPositionSearch(value);setExpandedPositionKey(null);}} onFilter={value=>{setPositionFilter(value);setExpandedPositionKey(null);}}/>}
+        </div>
         <BrowserClobPanel profileAddress={profileAddress} queryAddress={address} positions={positions} language={language}
           activeMode={tradeMode} targetAprInputs={targetAprInputs} defaultTargetAprPercent={holdAprThreshold}
           selectedAssets={sellSelected} proposedQuantities={sellQuantities}
           onQuantityChange={(asset,value)=>setSellQuantities(old=>({...old,[asset]:value}))}
           reviewRequest={reviewRequest} orderCenterRequest={orderCenterRequest}
           onSnapshotChange={setClobSnapshot}/>
-        {tradeMode==='sell'&&<div className="flex flex-wrap items-center gap-2 border-b border-slate-700/30 bg-slate-950/25 px-4 py-3 text-xs sm:px-6">
+        {tradeMode==='sell'&&<div className="ui-position-expanded-only flex flex-wrap items-center gap-2 border-b border-slate-700/30 bg-slate-950/25 px-4 py-3 text-xs sm:px-6">
           <span className="mr-1 text-slate-300">{isEnglish?"Selected":"已选"} <strong>{sellSelected.length}</strong> / {positions.filter(p=>!p.redeemable&&p.size>0).length}</span>
           <button type="button" onClick={()=>setSellSelected(positions.filter(p=>!p.redeemable&&p.size>0).map(p=>p.asset))}
             className="ui-button-quiet px-3 py-2 text-xs">{isEnglish?"Select all":"全选"}</button>
