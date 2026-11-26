@@ -497,3 +497,17 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
  .ui-account-breakdown { grid-template-columns:minmax(0,1fr); }
  .ui-position-filters { padding:10px 12px; }
 }
+
+/* V2.7 · compact, read-only order diagnostics. */
+.ui-order-insight-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--ui-line); border-radius:var(--ui-radius-panel); overflow:hidden; }
+.ui-order-insight-cell { min-width:0; padding:12px; border-right:1px solid var(--ui-line); }
+.ui-order-insight-cell:last-child { border-right:0; }
+.ui-order-gaps { margin-top:12px; border:1px solid var(--ui-line); border-radius:var(--ui-radius-inner); padding:12px; }
+.ui-order-gap-row { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-top:1px solid var(--ui-line); padding-top:8px; }
+.ui-order-center .ui-orders-table { min-width:790px; font-size:12px; }
+.ui-order-center .ui-orders-table th { white-space:nowrap; }
+@media(max-width:639px) {
+ .ui-order-insight-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .ui-order-insight-cell:nth-child(2) { border-right:0; }
+ .ui-order-insight-cell:nth-child(-n+2) { border-bottom:1px solid var(--ui-line); }
+}
