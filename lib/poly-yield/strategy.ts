@@ -1,5 +1,6 @@
 import type { OrderBook, Strategy } from "./types";
-import { apyForPrice, floorToTick, priceForTargetApy } from "./yield";
+import { apyForPrice, floorToTick, priceForTargetApy, yearsUntil } from "./yield";
+import { conditionalApr,conditionalRoi } from "../yield-math";
 
 export function decideOrder(strategy: Strategy, book: OrderBook, now = new Date()) {
   const tick = strategy.tickSize ?? Number(book.tick_size);
@@ -16,6 +17,9 @@ export function decideOrder(strategy: Strategy, book: OrderBook, now = new Date(
   return {
     desiredPrice: desired,
     conditionalApy: apyForPrice(desired, strategy.endTime, now),
+    conditionalApr: conditionalApr(desired,yearsUntil(strategy.endTime,now)*365),
+    conditionalRoi: conditionalRoi(desired),
+    targetBasis: "apy" as const,
     maxPriceForTargetApy: maxPrice,
     effectiveBestExternalBid: bestExternalBid,
     bestAsk,

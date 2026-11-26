@@ -1,3 +1,4 @@
+import { priceForApr } from "./yield-math";
 import { daysUntilSettlement, simpleRemainingAprPercent } from "./apr";
 import { ceilToTick, floorToTick } from "./poly-yield/yield";
 import { isOrderBook, type BookLevel, type OrderBook } from "./poly-yield/types";
@@ -80,11 +81,7 @@ function priceForTargetApr(targetAprPercent: number, daysToSettle: number): numb
     return null;
   }
 
-  const denominator = 1 + (targetAprPercent / 100) * (daysToSettle / 365);
-  if (!Number.isFinite(denominator) || denominator <= 0) return null;
-
-  const price = 1 / denominator;
-  return price > 0 && price <= 1 ? price : null;
+  return priceForApr(targetAprPercent / 100, daysToSettle);
 }
 
 function aprForPrice(price: number, daysToSettle: number): number | null {

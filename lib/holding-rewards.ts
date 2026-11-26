@@ -1,3 +1,4 @@
+import { apyFromRoi } from "./yield-math";
 // Conservative holding reward eligibility. Gamma's market flag is authoritative
 // for eligibility; the published 3.25% rate is configurable (not guaranteed).
 export const HOLDING_REWARD_APR = 0.0325;
@@ -44,5 +45,5 @@ export function combinedHoldingApr(markApr: number | null, rewardApr: number): n
 export function compoundApyFromApr(apr: number | null, days: number): number | null {
   if (apr === null || !Number.isFinite(apr) || !(days > 0)) return null;
   const remainingRoi = apr * days / 365;
-  return remainingRoi > -1 ? Math.pow(1 + remainingRoi, 365 / days) - 1 : null;
+  return apyFromRoi(remainingRoi, days);
 }

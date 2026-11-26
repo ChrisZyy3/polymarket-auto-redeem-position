@@ -14,7 +14,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
  activeMode:'yield'|'sell';targetAprInputs:Record<string,string>;defaultTargetAprPercent:number;
  selectedAssets:string[];proposedQuantities:Record<string,string>;onQuantityChange:(asset:string,value:string)=>void;
  reviewRequest:SellReviewRequest;orderCenterRequest:{serial:number;asset?:string}|null;
- onSnapshotChange:(next:{orders:ClobOrder[]|null;ready:boolean})=>void;
+ onSnapshotChange:(next:{orders:ClobOrder[]|null;ready:boolean;observedAt?:number})=>void;
 }){
  const en=language==="en",{address,isConnected,chainId}=useConnection(),{signTypedDataAsync}=useSignTypedData();
  const creds=useRef<ClobCredentials|null>(null),version=useRef(0),balanceVersion=useRef(0);
@@ -52,7 +52,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
     if(current!==version.current)return;
     session=await deriveClobCredentials(address,signature,timestamp);if(current!==version.current)return;creds.current=session;setReadStep("orders");
    }
-   const snapshot=await fetchBrowserOpenOrders(session,address,profileAddress);if(current!==version.current)return;setOrders(snapshot);setOrdersReady(true);onSnapshotChange({orders:snapshot,ready:true});setTime(Date.now());
+   const snapshot=await fetchBrowserOpenOrders(session,address,profileAddress);if(current!==version.current)return;setOrders(snapshot);setOrdersReady(true);onSnapshotChange({orders:snapshot,ready:true,observedAt:Date.now()});setTime(Date.now());
   }catch(e){if(current===version.current){creds.current=null;setOrdersReady(false);onSnapshotChange({orders,ready:false});setError(e instanceof Error?e.message:"unknown");}}
   finally{if(current===version.current){setBusy(false);setReadStep(null);}}
  }
@@ -104,7 +104,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
       onOpenOrders={asset=>{setOrderCenterAsset(asset);setOrderCenterOpen(true);}}
       onOrdersRefresh={next=>{
         balanceVersion.current++;setBalanceBusy(false);setOrders(next);setOrdersReady(true);
-        onSnapshotChange({orders:next,ready:true});
+        onSnapshotChange({orders:next,ready:true,observedAt:Date.now()});
         setTime(Date.now());setBalance(null);setBalanceError("");
       }}
     />}

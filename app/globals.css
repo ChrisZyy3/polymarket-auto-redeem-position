@@ -472,3 +472,28 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
   .ui-ticket-proceeds { font-size:27px; }
   .ui-ticket-footer .ui-button-trade { flex-basis:100%; min-height:44px; }
 }
+
+/* V2.6 Portfolio Intelligence: shared neutral controls and compact risk cells. */
+.ui-position-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--ui-line); }
+.ui-position-filters > div:first-child { flex:1 1 220px; }
+.ui-filter-options { display:flex; flex-wrap:wrap; gap:6px; }
+.ui-filter-chip { min-height:34px; padding:6px 10px; border:1px solid var(--ui-line); border-radius:var(--ui-radius-inner); color:var(--ui-muted); font-size:12px; white-space:nowrap; }
+.ui-filter-chip[aria-pressed="true"] { color:var(--ui-foreground); border-color:var(--ui-line-strong); background:var(--ui-surface-deep); font-weight:600; }
+.ui-filter-chip span { margin-left:4px; font-size:11px; opacity:.8; }
+.ui-risk-panel { margin-top:12px; padding:14px 16px; }
+.ui-risk-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:12px; }
+.ui-risk-grid > div { min-width:0; border-left:1px solid var(--ui-line); padding-left:12px; }
+.ui-risk-grid > div:first-child { border-left:0; padding-left:0; }
+.ui-risk-value { color:var(--ui-foreground); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; line-height:1.4; overflow-wrap:anywhere; }
+.ui-risk-note { font-size:11px; line-height:1.5; color:var(--ui-muted); }
+.ui-conditional-line { display:flex; flex-wrap:wrap; gap:8px 20px; border-top:1px solid var(--ui-line); padding-top:10px; font-size:12px; color:var(--ui-muted); }
+.ui-conditional-line strong { color:var(--ui-foreground); font-variant-numeric:tabular-nums; margin-left:4px; }
+.ui-account-breakdown { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.ui-account-item { border:1px solid var(--ui-line); border-radius:var(--ui-radius-inner); padding:12px; min-width:0; }
+.ui-all-accounts-table th:not(:first-child):not(:nth-child(2)) { text-align:right; }
+@media(max-width:767px) {
+ .ui-risk-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .ui-risk-grid > div:nth-child(odd) { border-left:0; padding-left:0; }
+ .ui-account-breakdown { grid-template-columns:minmax(0,1fr); }
+ .ui-position-filters { padding:10px 12px; }
+}

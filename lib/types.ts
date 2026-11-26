@@ -27,8 +27,8 @@ export interface Position {
 }
 
 export interface EnrichedPosition extends Position {
-  holdRoi: number;
-  costRoi: number;
+  holdRoi: number | null;
+  costRoi: number | null;
   holdApr: number | null; // Combined Mark APR + Holding Rewards APR
   markApr: number | null;
   holdingRewardApr: number;
@@ -36,6 +36,8 @@ export interface EnrichedPosition extends Position {
   costApr: number | null;
   daysToSettle: number;
   status: 'good' | 'attention' | 'losing' | 'redeemable';
-  expectedProfit: number;
+  /** Conditional gain from mark to $1, not a probability-weighted expectation. */
+  expectedProfit: number | null;
+  markApy?: number | null;
   note?: string;
 }
