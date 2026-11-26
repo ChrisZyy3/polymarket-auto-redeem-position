@@ -1,3 +1,5 @@
+import { previousShanghaiCalendarDay, shanghaiCalendarDay } from "./position-change";
+
 export interface PortfolioSnapshot {
   recordedAt: string;
   address: string;
@@ -13,6 +15,11 @@ export interface PortfolioHistory {
 }
 
 export interface PortfolioHistoryMetrics {
+  firstRecordedAt: string | null;
+  latestRecordedAt: string | null;
+  yesterdayRecordedAt: string | null;
+  change1d: number | null;
+  balanceChange1d: number | null;
   changeSinceStart: number | null;
   balanceChangeSinceStart: number | null;
   annualizedSinceStart: number | null;
@@ -71,15 +78,36 @@ export function appendSnapshot(
 
 export function calculateHistoryMetrics(
   input: PortfolioSnapshot[],
+  at = new Date(),
 ): PortfolioHistoryMetrics {
-  const snapshots = [...input].sort((left, right) =>
-    left.recordedAt.localeCompare(right.recordedAt),
-  );
+  const snapshots = input.filter(snapshot => Number.isFinite(Date.parse(snapshot.recordedAt)) &&
+    Number.isFinite(snapshot.totalBalance) && snapshot.totalBalance >= 0
+  ).sort((left, right) => Date.parse(left.recordedAt) - Date.parse(right.recordedAt));
   const first = snapshots[0];
   const latest = snapshots.at(-1);
+  // A strict Beijing calendar-day comparison. Do not silently reuse older
+  // snapshots or label yesterday's stale portfolio as today's.
+  const validClock = Number.isFinite(at.getTime());
+  const today = validClock ? shanghaiCalendarDay(at) : null;
+  const yesterday = validClock ? previousShanghaiCalendarDay(at) : null;
+  const todaySnapshot = latest && today && Date.parse(latest.recordedAt) <= at.getTime() &&
+    shanghaiCalendarDay(new Date(latest.recordedAt)) === today ? latest : undefined;
+  const yesterdaySnapshot = yesterday ? [...snapshots].reverse().find(snapshot =>
+    shanghaiCalendarDay(new Date(snapshot.recordedAt)) === yesterday
+  ) : undefined;
+  const daily = {
+    firstRecordedAt: first?.recordedAt ?? null,
+    latestRecordedAt: latest?.recordedAt ?? null,
+    yesterdayRecordedAt: yesterdaySnapshot?.recordedAt ?? null,
+    change1d: todaySnapshot && yesterdaySnapshot && yesterdaySnapshot.totalBalance > 0
+      ? todaySnapshot.totalBalance / yesterdaySnapshot.totalBalance - 1 : null,
+    balanceChange1d: todaySnapshot && yesterdaySnapshot
+      ? todaySnapshot.totalBalance - yesterdaySnapshot.totalBalance : null,
+  };
 
   if (!first || !latest || first.totalBalance <= 0) {
     return {
+      ...daily,
       changeSinceStart: null,
       balanceChangeSinceStart: null,
       annualizedSinceStart: null,
@@ -96,6 +124,7 @@ export function calculateHistoryMetrics(
   const baseline30d = lookbackSnapshot(snapshots, latest, 30);
 
   return {
+    ...daily,
     changeSinceStart: latest.totalBalance / first.totalBalance - 1,
     balanceChangeSinceStart: latest.totalBalance - first.totalBalance,
     annualizedSinceStart: annualizedChange(first, latest),

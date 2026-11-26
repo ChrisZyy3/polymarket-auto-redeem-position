@@ -25,12 +25,14 @@ test("performance metrics span the page above the initially collapsed chart",()=
  const end=page.indexOf('</section>',start);
  const history=page.slice(start,end);
  assert.ok(start>=0&&end>start);
- assert.equal((history.match(/<HistoryMetric\b/g)??[]).length,3);
+ assert.equal((history.match(/<HistoryMetric\b/g)??[]).length,4);
  assert.ok(history.indexOf('className="ui-history-metrics')<history.indexOf('<PortfolioHistoryChart'));
  assert.match(history,/id="performance-summary-title" className="sr-only"/);
  assert.match(css,/\.ui-history-grid \{ display: grid; grid-template-columns: minmax\(0,1fr\);/);
- assert.match(css,/\.ui-history-metrics \{ display: grid; grid-template-columns: repeat\(3,minmax\(0,1fr\)\);/);
- assert.match(css,/@media \(max-width: 639px\) \{\s*\.ui-history-metrics \{ grid-template-columns: minmax\(0,1fr\);/);
+ assert.match(css,/\.ui-history-metrics \{ display: grid; grid-template-columns: repeat\(4,minmax\(0,1fr\)\);/);
+ assert.match(css,/@media \(max-width: 1023px\) \{\s*\.ui-history-metrics \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\);/);
+ assert.match(css,/@media \(max-width: 379px\) \{\s*\.ui-history-metrics \{ grid-template-columns: minmax\(0,1fr\);/);
+ assert.match(history,/firstDayLabel/);assert.match(history,/较昨日变化/);assert.match(history,/metrics.change1d/);
  assert.match(chart,/\[isExpanded, setIsExpanded\] = useState\(false\)/);
 });
 

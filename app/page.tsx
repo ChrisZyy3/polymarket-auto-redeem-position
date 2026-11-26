@@ -43,6 +43,7 @@ import { CardToggle } from "@/app/components/card-toggle";
 import { PortfolioHistoryChart } from "@/app/components/portfolio-history-chart";
 import { calculateDailyPriceChange, type DailyPositionPoint } from "@/lib/position-change";
 import type { PortfolioHistoryMetrics, PortfolioSnapshot } from "@/lib/portfolio-history";
+import { shanghaiCalendarDay } from "@/lib/position-change";
 import { formatMarketPercentForTick } from "@/lib/price-format";
 import { buildTargetAprPlan, type PositionQuote } from "@/lib/position-quote";
 import {
@@ -1014,6 +1015,20 @@ export default function Home() {
   // empty/loading state explicit instead of conditionally removing the whole
   // statistics and positions sections.
   const emptyMetricValue = isEnglish ? "No data yet" : "等待查询";
+  const historyStart = portfolioHistory?.metrics.firstRecordedAt;
+  const historyLatest = portfolioHistory?.metrics.latestRecordedAt;
+  const yesterdayRecordedAt = portfolioHistory?.metrics.yesterdayRecordedAt;
+  const firstDay = historyStart && Number.isFinite(Date.parse(historyStart))
+    ? shanghaiCalendarDay(new Date(historyStart)) : null;
+  const firstDayLabel = firstDay ? firstDay.slice(5).replace("-", "/") : null;
+  const historyReference = historyLatest
+    ? formatShanghaiReference(historyLatest, language) : null;
+  const historyHint = isEnglish
+    ? "Recorded total asset changes, not realized P/L; deposits and withdrawals can affect them. All timestamps are Beijing time."
+    : "基于已记录的资产总值变化，并非已实现收益；充值和提现也会影响结果。时间均为北京时间。";
+  const dailyHistoryHint = isEnglish
+    ? "Today's recorded total assets versus yesterday's recorded total assets. Both Beijing calendar days must have a snapshot. Not a rolling 24-hour return."
+    : "按北京时间比较今日与昨日的总资产快照；任一天缺失均不计算，并非滚动24小时收益。";
   const fetchedAtLabel = data
     ? `${isEnglish ? "Updated" : "数据获取于"} ${formatDateTime(data.fetchedAt, language)}`
     : loading
@@ -1267,7 +1282,8 @@ export default function Home() {
         <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
           <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
-          label={isEnglish ? "Change since first record" : "记录以来变化 / 年化"}
+          label={firstDayLabel ? (isEnglish ? `Since ${firstDayLabel} / Ann.` : `${firstDayLabel}以来变化 / 年化`) : (isEnglish ? "Change since first record" : "记录以来变化 / 年化")}
+          tooltip={[historyStart ? formatShanghaiReference(historyStart, language) : null, historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.changeSinceStart,
             portfolioHistory?.metrics.balanceChangeSinceStart,
@@ -1277,7 +1293,19 @@ export default function Home() {
           icon={<Database className="h-4 w-4 text-cyan-400" />}
         />
         <HistoryMetric
+          label={isEnglish ? "Change vs yesterday" : "较昨日变化"}
+          value={data ? formatHistoryChange(
+            portfolioHistory?.metrics.change1d,
+            portfolioHistory?.metrics.balanceChange1d,
+            isEnglish,
+          ) : emptyMetricValue}
+          tooltip={[yesterdayRecordedAt ? formatShanghaiReference(yesterdayRecordedAt, language) : null, historyReference, dailyHistoryHint, historyHint].filter(Boolean).join(" · ")}
+          note={data && (portfolioHistory?.metrics.change1d == null) ? (isEnglish ? "Daily reference unavailable" : "今日或昨日数据不足") : undefined}
+          icon={<CalendarClock className="h-4 w-4 text-slate-400" />}
+        />
+        <HistoryMetric
           label={isEnglish ? "7-day change" : "7 日变化 / 年化"}
+          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change7d,
             portfolioHistory?.metrics.balanceChange7d,
@@ -1288,6 +1316,7 @@ export default function Home() {
         />
         <HistoryMetric
           label={isEnglish ? "30-day change" : "30 日变化 / 年化"}
+          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change30d,
             portfolioHistory?.metrics.balanceChange30d,
@@ -1781,10 +1810,14 @@ function HistoryMetric({
   label,
   value,
   icon,
+  tooltip,
+  note,
 }: {
   label: string;
   value: string;
   icon: React.ReactNode;
+  tooltip?: string;
+  note?: string;
 }) {
   const [mainValue, annualizedValue] = value.split("\n");
   const isNegative = mainValue.startsWith("-");
@@ -1794,7 +1827,7 @@ function HistoryMetric({
     mainValue === "等待查询" ||
     mainValue === "No data yet";
   return (
-    <div className="ui-history-metric">
+    <div className="ui-history-metric" title={tooltip}>
       <div className="ui-metric-label flex items-center justify-between gap-2">
         {label}
         {icon}
@@ -1805,9 +1838,9 @@ function HistoryMetric({
         }`}
       >
         <span className="block">{mainValue}</span>
-        {annualizedValue && (
+        {(annualizedValue || note) && (
           <span className="mt-1 block text-xs font-medium text-slate-400">
-            {annualizedValue}
+            {annualizedValue || note}
           </span>
         )}
       </div>
