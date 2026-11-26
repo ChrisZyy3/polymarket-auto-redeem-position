@@ -1,6 +1,6 @@
 /** Browser-session-only CLOB reader. It never creates credentials or trades. */
 export type ClobCredentials = { apiKey:string; secret:string; passphrase:string };
-export type ClobOrder = { id:string; asset_id:string; maker_address:string; side:"BUY"|"SELL"; status:string; price:string; original_size:string; size_matched:string };
+export type ClobOrder = { id:string; asset_id:string; maker_address:string; side:"BUY"|"SELL"; status:string; price:string; original_size:string; size_matched:string; order_type?:string; expiration?:string; created_at?:number };
 const CLOB="https://clob.polymarket.com";
 export class ClobReadError extends Error {}
 export async function deriveClobCredentials(signer:string, signature:string, timestamp:number, fetcher:typeof fetch=fetch):Promise<ClobCredentials> {
@@ -48,7 +48,10 @@ export async function fetchBrowserOpenOrders(credentials:ClobCredentials,signer:
       if(!o||typeof o.id!=="string"||!o.id||typeof o.asset_id!=="string"||!o.asset_id||typeof o.maker_address!=="string"||!/^0x[a-fA-F0-9]{40}$/.test(o.maker_address)||!["BUY","SELL"].includes(String(o.side).toUpperCase())||String(o.status).toUpperCase()!=="LIVE"||!num(o.price)||Number(o.price)<=0||Number(o.price)>=1||!num(o.original_size)||!num(o.size_matched)||Number(o.size_matched)>Number(o.original_size)||ids.has(o.id))throw new ClobReadError("invalid_order");
       ids.add(o.id);
       if(o.maker_address.toLowerCase()!==funder.toLowerCase())throw new ClobReadError("maker_mismatch");
-      all.push({id:o.id,asset_id:o.asset_id,maker_address:o.maker_address,side:String(o.side).toUpperCase() as "BUY"|"SELL",status:"LIVE",price:String(o.price),original_size:String(o.original_size),size_matched:String(o.size_matched)});
+      all.push({id:o.id,asset_id:o.asset_id,maker_address:o.maker_address,side:String(o.side).toUpperCase() as "BUY"|"SELL",status:"LIVE",price:String(o.price),original_size:String(o.original_size),size_matched:String(o.size_matched),
+        ...(typeof o.order_type==="string"&&o.order_type.length<=16?{order_type:o.order_type.toUpperCase()}:{}),
+        ...(typeof o.expiration==="string"&&/^\d{1,12}$/.test(o.expiration)?{expiration:o.expiration}:{}),
+        ...(typeof o.created_at==="number"&&Number.isSafeInteger(o.created_at)&&o.created_at>0?{created_at:o.created_at}:{})});
       if(all.length>6000)throw new ClobReadError("too_many_orders");
     }
     if(terminal){if(totalCount!==null && totalCount!==all.length)throw new ClobReadError("incomplete_pagination");return all;}

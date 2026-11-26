@@ -19,6 +19,13 @@
 - Existing single-account SELL manual review, Safe checks, GTD/Post-Only, post-sign recheck and readback remain.
 - Rebalance remains read-only; existing explicit targetApy policy keeps APY semantics; reports both APR and APY. No automatic trade, cancellation, new dependency or credential storage.
 
+## V2.7 Smart Order Center
+- Verified LIVE snapshots expire for diagnostics after five minutes; holding comparisons require a matching queried wallet and positions under ten minutes old. Stale data remains labeled last observed, never zero.
+- SELL proceeds and BUY notional sum remaining shares × limit price, before fees, not guaranteed fills or spendable balance. Coverage is mark-value weighted for valid visible active positions; uncovered shares are indicative, not executable quantity.
+- GTD deadline uses the official expiration field (Unix seconds) only, 24-hour warning; missing metadata is unknown. An elapsed deadline in a LIVE snapshot is a discrepancy, never proof of a terminal lifecycle state.
+- Mark APR at the limit is recalculated from the existing estimated settlement date. Compare SELL limit to the unrounded current target floor; target changes are known only for local matching verified receipts. A theoretical floor is not an executable quote.
+- Record an optional wallet-scoped local receipt only after the existing exact LIVE readback and successful pending guard clear. Unknown order origin is never classified as external. No receipt affects permissions, reconciliation or transaction actions. Read-only filters and diagnostics; no new cancel, sign, post or automatic execution path.
+
 ## V2.8 Maturity & Analytics
 - Independent read-only /maturity workspace; all tracked wallets or the explicitly selected single wallet. Sequential GET reads, abort on account scope change. Partial accounts do not produce combined totals. Existing trade workspaces remain unchanged.
 - Use the existing OPEN base-position pagination with zero share floor; include returned small positions. This is the returned API scope, not an assertion of all archived/inactive/combo assets.
