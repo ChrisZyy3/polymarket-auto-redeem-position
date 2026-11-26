@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {cardExpansionKey,readCardExpansion,writeCardExpansion} from "../lib/card-expansion";
+test("independent page and card preferences persist and fail safely",()=>{
+ const map=new Map<string,string>(),store={getItem:(key:string)=>map.get(key)??null,setItem:(key:string,value:string)=>{map.set(key,value);}};
+ assert.equal(readCardExpansion(store,"portfolio.risk",true),true);
+ assert.equal(readCardExpansion(store,"portfolio.history-chart",false),false);
+ writeCardExpansion(store,"portfolio.risk",false);writeCardExpansion(store,"accounts.risk",true);
+ assert.equal(readCardExpansion(store,"portfolio.risk",true),false);
+ assert.equal(readCardExpansion(store,"accounts.risk",false),true);
+ map.set(cardExpansionKey("maturity.pnl"),"unexpected");
+ assert.equal(readCardExpansion(store,"maturity.pnl",true),true);
+ const denied={getItem:()=>{throw Error("denied");},setItem:()=>{throw Error("denied");}};
+ assert.equal(readCardExpansion(denied,"a",false),false);assert.doesNotThrow(()=>writeCardExpansion(denied,"a",true));
+});
+test("all independent dashboard blocks use stable collapsible controls without unmounting trading review",()=>{
+ const read=(path:string)=>readFileSync(path,"utf8");
+ const controls=read("app/components/collapsible-card.tsx"),toggle=read("app/components/card-toggle.tsx"),main=read("app/page.tsx"),accounts=read("app/accounts/page.tsx"),maturity=read("app/components/maturity-workspace.tsx"),ladder=read("app/components/maturity-ladder.tsx"),pnl=read("app/components/native-pnl-panel.tsx"),risk=read("app/components/portfolio-risk-panel.tsx"),css=read("app/globals.css");
+ assert.match(controls,/hidden=\{!expanded\}>\{children\}/);
+ assert.match(toggle,/aria-expanded=\{expanded\} aria-controls=\{controls\}/);
+ for(const [source,ids] of [[main,["portfolio.account","portfolio.assets","portfolio.performance"]],[accounts,["accounts.assets","accounts.wallets","accounts.performance","accounts.positions","accounts.history-chart"]],[maturity,["maturity.accounts","maturity.assets"]],[ladder,["maturity.ladder","maturity.schedule"]],[pnl,["maturity.pnl"]]] as const)for(const id of ids)assert.ok(source.includes(id),id);
+ assert.match(risk,/accounts.risk/);assert.match(risk,/portfolio.risk/);
+ assert.match(main,/useCardExpanded\("portfolio.positions"\)/);
+ assert.match(main,/hidden=\{!positionsExpanded\}/);
+ assert.match(css,/\.ui-collapse-body\[hidden\]/);
+ assert.match(css,/\.ui-collapsible-positions\[data-expanded="false"\] > \.ui-clob-strip/);
+ assert.doesNotMatch(main,/positionsExpanded\s*&&\s*<BrowserClobPanel/);
+ const review=read("app/components/manual-sell-review.tsx");
+ assert.match(review,/disabled=\{!signReady\}/);
+ assert.equal((review.match(/client\.sign\(/g)??[]).length,1);
+ assert.equal((review.match(/client\.post\(/g)??[]).length,1);
+});

@@ -5,6 +5,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CalendarDays, LineChart } from "lucide-react";
 
 import { CardToggle } from "@/app/components/card-toggle";
+import { useCardExpanded } from "@/app/components/collapsible-card";
 import type { PortfolioSnapshot } from "@/lib/portfolio-history";
 import { getPortfolioChartViewport, formatPortfolioAxisMoney } from "@/lib/portfolio-chart-layout";
 
@@ -29,14 +30,16 @@ function shortDate(value: string, language: Language): string {
 export function PortfolioHistoryChart({
   snapshots,
   language,
+  cardId = "portfolio.history-chart",
 }: {
   snapshots: PortfolioSnapshot[];
   language: Language;
+  cardId?: string;
 }) {
   const isEnglish = language === "en";
   const [range, setRange] = useState<Range>(30);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useCardExpanded(cardId,false);
   const plotRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState(() => getPortfolioChartViewport());
   const {width: WIDTH, height: HEIGHT, padding: PADDING, compact} = viewport;
@@ -141,6 +144,7 @@ export function PortfolioHistoryChart({
             <LineChart aria-hidden="true" className="h-5 w-5 text-cyan-400" />
             {isEnglish ? "Portfolio history" : "总资产历史曲线"}
           </h2>
+          {!isExpanded && snapshots.length>0 && <p className="ui-card-summary ui-number mt-1">{money(snapshots.at(-1)!.totalBalance)}</p>}
           {isExpanded && (
             <p className="mt-1 text-xs text-slate-500">
               {isEnglish
@@ -176,8 +180,9 @@ export function PortfolioHistoryChart({
         </div>
       </div>
 
+      <div id="portfolio-history-content" className="ui-collapse-body" hidden={!isExpanded}>
       {isExpanded && (chart ? (
-        <div id="portfolio-history-content" className="ui-chart-body">
+        <div className="ui-chart-body">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <CalendarDays className="h-4 w-4" />
@@ -296,12 +301,13 @@ export function PortfolioHistoryChart({
           </div>
         </div>
       ) : (
-        <div id="portfolio-history-content" className="ui-chart-empty flex items-center justify-center px-4 text-center text-sm leading-6 text-slate-400">
+        <div className="ui-chart-empty flex items-center justify-center px-4 text-center text-sm leading-6 text-slate-400">
           {isEnglish
             ? "No history yet. The chart starts after the first scheduled snapshot."
             : "暂无历史快照。定时任务首次成功执行后，资产曲线会从当天开始记录。"}
         </div>
       ))}
+      </div>
     </section>
   );
 }

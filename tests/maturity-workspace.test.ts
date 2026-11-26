@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+test("maturity workspace is read-only, scope-aware, and suppresses partial totals",()=>{
+ const main=readFileSync("app/components/maturity-workspace.tsx","utf8");
+ assert.match(main,/complete\?summarizeMaturity/);
+ assert.match(main,/load.key===key\?load.results/);
+ assert.match(main,/controller.abort\(\)/);
+ assert.match(main,/for\(const address of requested\)/);
+ assert.match(main,/data.address!==address/);
+ assert.match(main,/7 \/ 14 \/ 30天卡片为累计区间/);
+ assert.doesNotMatch(main,/createSafeSellClient|client\.post\(|client\.sign\(|cancelOrder|useWalletClient/);
+ const pnl=readFileSync("app/components/native-pnl-panel.tsx","utf8");
+ assert.match(pnl,/complete\?combineNativePnl/);
+ assert.match(pnl,/nativePnlPeriod\(points,days\)/);
+ const api=readFileSync("app/api/portfolio-maturity/route.ts","utf8");
+ assert.match(api,/fetchCurrentPositions\(address,0\)/);
+ assert.match(api,/Promise.allSettled/);
+ assert.match(api,/isValidEvmAddress/);
+ assert.match(readFileSync("app/page.tsx","utf8"),/\/maturity\?address=/);
+ assert.match(readFileSync("app/accounts/page.tsx","utf8"),/href="\/maturity"/);
+});

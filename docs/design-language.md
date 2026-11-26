@@ -25,3 +25,17 @@
 - GTD deadline uses the official expiration field (Unix seconds) only, 24-hour warning; missing metadata is unknown. An elapsed deadline in a LIVE snapshot is a discrepancy, never proof of a terminal lifecycle state.
 - Mark APR at the limit is recalculated from the existing estimated settlement date. Compare SELL limit to the unrounded current target floor; target changes are known only for local matching verified receipts. A theoretical floor is not an executable quote.
 - Record an optional wallet-scoped local receipt only after the existing exact LIVE readback and successful pending guard clear. Unknown order origin is never classified as external. No receipt affects permissions, reconciliation or transaction actions. Read-only filters and diagnostics; no new cancel, sign, post or automatic execution path.
+
+## V2.8 Maturity & Analytics
+- Independent read-only /maturity workspace; all tracked wallets or the explicitly selected single wallet. Sequential GET reads, abort on account scope change. Partial accounts do not produce combined totals. Existing trade workspaces remain unchanged.
+- Use the existing OPEN base-position pagination with zero share floor; include returned small positions. This is the returned API scope, not an assertion of all archived/inactive/combo assets.
+- Maturity uses validated date-only end_date and the same estimated New York end-of-day assumption as APR. Rolling 7/14/30/60-day buckets are mutually exclusive; KPI 7/14/30 are overlapping cumulative mark values. Past estimate, unknown date and API redeemable are separate. No date is a guarantee of resolution or payout.
+- Cash is on-chain pUSD before BUY order reservations. Redeemable mark value is not actual redemption or available cash. No sum of hypothetical mutually exclusive winning payouts.
+- Native P/L uses public GET /v2/user-pnl with interval=all and fidelity=1d. Validate wallet, point timestamps and numeric fields. Keep only the latest 40 days of UTC daily grid observations for exact 30-day baselines; discard irregular intraday trailing points. Null remains unavailable. Across wallets align exact observation timestamps, with complete selected wallet coverage, and compute 1/7/30-day changes only on exact matching baselines. Display actual source timestamps and stale observations; do not double count overlapping components, derive investment returns from raw asset change, or claim audited accounting/TWR.
+- No new dependency, wallet auth, order signing, cancellation or automated trade. Manual refresh only; the clock updates displayed time windows locally.
+
+## Collapsible dashboard cards
+- Every top-level content card has an independent, keyboard-accessible collapse control and compact summary where useful. Related four-cell KPI and performance grids are treated as one card each, to retain aligned values rather than attach controls to every number.
+- Remember expanded/collapsed preferences per card and page in browser localStorage; default open for content cards, default closed for the existing history chart. Storage failure does not affect the dashboard.
+- Collapsed content uses hidden (with explicit CSS) rather than unmounting forms/tables. Searches, account selection, periods and drafts remain intact. No new API read, wallet signature, order or permission change is initiated by toggles.
+- Positions keep the existing trading drawer mounted and outside hidden content; collapse hides the controls/table only, not an active review/order dialog. Modal verification and status warnings are not collapsible safety checks.

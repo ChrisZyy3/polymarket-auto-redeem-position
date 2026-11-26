@@ -33,7 +33,7 @@ test("performance metrics span the page above the initially collapsed chart",()=
  assert.match(css,/@media \(max-width: 1023px\) \{\s*\.ui-history-metrics \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\);/);
  assert.match(css,/@media \(max-width: 379px\) \{\s*\.ui-history-metrics \{ grid-template-columns: minmax\(0,1fr\);/);
  assert.match(history,/firstDayLabel/);assert.match(history,/较昨日变化/);assert.match(history,/metrics.change1d/);
- assert.match(chart,/\[isExpanded, setIsExpanded\] = useState\(false\)/);
+ assert.match(chart,/\[isExpanded, setIsExpanded\] = useCardExpanded\(cardId,false\)/);
 });
 
 test("KPI descriptions remain closed initially and cannot overlay the amount in their own card",()=>{

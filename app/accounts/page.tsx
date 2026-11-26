@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {SummaryCard} from "@/app/components/summary-card";
+import {CollapsibleCard} from "@/app/components/collapsible-card";
 import {ThemeSwitch} from "@/app/components/theme-switch";
 import {PositionFilters} from "@/app/components/position-filters";
 import {PortfolioRiskPanel} from "@/app/components/portfolio-risk-panel";
@@ -62,19 +63,21 @@ export default function AllAccountsPage(){
  return <main id="main-content" className="ui-main ui-workspace relative z-10 mx-auto w-full">
   <header className="ui-hero ui-page-header flex flex-wrap items-center justify-between gap-3">
    <div><p className="ui-eyebrow">PolyYield · Portfolio</p><h1 className="ui-page-title">{en?"All Accounts":"全部账户"}</h1><p className="ui-page-description mt-1">{en?"Read-only combined portfolio. Switch to a single wallet for trading.":"只读组合汇总，交易请进入单钱包工作台。"}</p></div>
-   <div className="flex flex-wrap items-center gap-2"><a href="/" className="ui-button-secondary px-3 py-2 text-xs">{en?"Single account":"单钱包"}</a><ThemeSwitch language={language}/><button className="ui-button-secondary px-3 py-2 text-xs" onClick={()=>changeLanguage(en?"zh":"en")}>{en?"中文":"EN"}</button><button className="ui-button-primary px-3 py-2 text-xs" disabled={loading} onClick={()=>void load(threshold)}>{loading?(en?"Loading…":"读取中…"):(en?"Refresh":"刷新")}</button></div>
+   <div className="flex flex-wrap items-center gap-2"><a href="/" className="ui-button-secondary px-3 py-2 text-xs">{en?"Single account":"单钱包"}</a><a href="/maturity" className="ui-button-secondary px-3 py-2 text-xs">{en?"Maturity & P/L":"资金日历"}</a><ThemeSwitch language={language}/><button className="ui-button-secondary px-3 py-2 text-xs" onClick={()=>changeLanguage(en?"zh":"en")}>{en?"中文":"EN"}</button><button className="ui-button-primary px-3 py-2 text-xs" disabled={loading} onClick={()=>void load(threshold)}>{loading?(en?"Loading…":"读取中…"):(en?"Refresh":"刷新")}</button></div>
   </header>
   <p role="status" className="ui-risk-note mt-3">{en?"Accounts loaded":"已读取账户"}：{successful.length}/{registry?.addresses.length??"—"} · {complete?(en?"Complete":"完整"):(en?"Combined totals unavailable until all wallets succeed":"未全部读取成功，组合总计暂不可用")}</p>
   {error&&<p role="alert" className="ui-balance-notice">{error}</p>}
+  <CollapsibleCard cardId="accounts.assets" title={en?"Asset summary":"资产概览"} language={language} summary={formatUsd(summary?.totalBalance)+" · APR "+formatPercent(summary?.avgHoldApr)} className="ui-card-kpis">
   <section className="ui-kpi-grid" aria-label={en?"Combined assets":"组合资产"}>
     <SummaryCard primary label={en?"Total portfolio value":"资产总价值"} value={formatUsd(summary?.totalBalance)}/>
     <SummaryCard label={en?"On-chain cash":"链上可用余额"} value={formatUsd(summary?.availableBalance)}/>
     <SummaryCard label={en?"Position value":"当前持仓市值"} value={formatUsd(summary?.totalValue)}/>
     <SummaryCard primary label={en?"Weighted combined hold APR":"加权综合持有 APR"} value={formatPercent(summary?.avgHoldApr)}/>
   </section>
+  </CollapsibleCard>
   {summary?.balanceStatus==="unavailable"&&<p role="alert" className="ui-balance-notice">{en?"At least one wallet's cash balance is unavailable.":"至少一个钱包余额读取失败，组合现金和总资产暂不可用。"}</p>}
   {summary&&summary.totalValue===null&&<p role="alert" className="ui-balance-notice">{en?"At least one wallet has incomplete position valuation.":"至少一个钱包的仓位估值不完整，组合资产暂不可用。"}</p>}
-  <section className="ui-surface mt-3 p-4"><h2 className="ui-section-label">{en?"Wallet breakdown":"钱包分布"}</h2>
+  <CollapsibleCard cardId="accounts.wallets" title={en?"Wallet breakdown":"钱包分布"} language={language} summary={successful.length+"/"+(registry?.addresses.length??"—")} className="mt-3 ui-card-padded">
    <div className="ui-account-breakdown mt-3">
     {registry?.addresses.map(address=>{
       const a=accounts.find(item=>item.address===address),s=a?.portfolio?.summary;
@@ -83,17 +86,19 @@ export default function AllAccountsPage(){
       </div>;
     })}
    </div>
-  </section>
+  </CollapsibleCard>
   <section className="ui-history-grid" aria-label={en?"Combined history":"组合历史表现"}>
-   <div className="ui-history-metrics ui-surface">
+   <CollapsibleCard cardId="accounts.performance" title={en?"Performance":"收益表现"} language={language} summary={(en?"Yesterday ":"较昨日 ")+moneyChange(metrics?.balanceChange1d,metrics?.change1d)} className="ui-card-performance">
+   <div className="ui-history-metrics">
     {[[en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart],[en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d],[en?"7 days":"7日变化",metrics?.balanceChange7d,metrics?.change7d],[en?"30 days":"30日变化",metrics?.balanceChange30d,metrics?.change30d]].map(([label,amount,rate])=><div className="ui-history-metric" key={String(label)}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount as number|null|undefined,rate as number|null|undefined)}</p></div>)}
    </div>
    <p className="ui-risk-note">{en?"Only days with all accounts recorded are included. Asset changes include cash flows.":"仅汇总所有钱包均有记录的北京自然日；资产变化包含充值提现。"} {metrics?.latestRecordedAt?new Date(metrics.latestRecordedAt).toLocaleString("en-GB",{timeZone:"Asia/Shanghai"}):"—"}</p>
-   <PortfolioHistoryChart snapshots={registry?.history?.snapshots??[]} language={language}/>
+   </CollapsibleCard>
+   <PortfolioHistoryChart snapshots={registry?.history?.snapshots??[]} language={language} cardId="accounts.history-chart"/>
   </section>
   {summary&&<PortfolioRiskPanel summary={summary} positions={positions} language={language} aggregate/>}
-  <section className="ui-surface ui-position-workspace mt-3 overflow-hidden">
-    <header className="ui-section-toolbar flex flex-wrap items-center justify-between gap-2"><h2 className="ui-section-title">{en?"Positions across accounts":"全部仓位"} · {positions.length}</h2><span className="ui-risk-note">{en?"Read only · wallet-scoped rows":"只读 · 保留钱包归属"}</span></header>
+  <CollapsibleCard cardId="accounts.positions" title={en?"Positions across accounts":"全部仓位"} language={language} summary={positions.length+" "+(en?"positions":"个仓位")} className="ui-position-workspace mt-3 overflow-hidden">
+    <header className="ui-section-toolbar flex flex-wrap items-center justify-between gap-2"><span className="ui-risk-note">{positions.length} · {en?"Read only · wallet-scoped rows":"只读 · 保留钱包归属"}</span></header>
     <PositionFilters positions={positions} search={search} filter={filter} threshold={threshold} language={language} onSearch={setSearch} onFilter={setFilter}/>
     <div className="ui-table-viewport overflow-auto" role="region" aria-label={en?"Combined holdings":"组合持仓"} tabIndex={0}>
      <table className="ui-table ui-positions-table ui-all-accounts-table w-full text-sm"><thead><tr>{[en?"Market / outcome":"市场 / 方向",en?"Wallet":"钱包",en?"Mark":"市价",en?"Value":"市值",en?"Hold APR":"持有 APR",en?"Days":"天数",en?"P/L":"浮盈亏"].map(label=><th key={label} scope="col" className="px-3 py-3 text-left whitespace-nowrap">{label}</th>)}</tr></thead>
@@ -101,6 +106,6 @@ export default function AllAccountsPage(){
        {!visible.length&&<tr><td colSpan={7} className="p-8 text-center text-slate-400">{loading?(en?"Loading…":"读取中…"):(en?"No matching positions":"无匹配仓位")}</td></tr>}
      </tbody></table>
     </div>
-  </section>
+  </CollapsibleCard>
  </main>;
 }
