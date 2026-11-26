@@ -33,3 +33,15 @@ test("performance metrics span the page above the initially collapsed chart",()=
  assert.match(css,/@media \(max-width: 639px\) \{\s*\.ui-history-metrics \{ grid-template-columns: minmax\(0,1fr\);/);
  assert.match(chart,/\[isExpanded, setIsExpanded\] = useState\(false\)/);
 });
+
+test("KPI descriptions remain closed initially and cannot overlay the amount in their own card",()=>{
+ const page=read("app/page.tsx"),css=read("app/globals.css");
+ const card=page.slice(page.indexOf("function SummaryCard("),page.indexOf("function AutoFitValue("));
+ assert.match(card,/<details className="ui-kpi-info shrink-0"/);
+ assert.doesNotMatch(card,/<details[^>]*\sopen(?:\s|=|>)/);
+ assert.match(card,/onBlur=/);assert.match(card,/event.key === "Escape"/);
+ assert.match(card,/<AutoFitValue value=\{value\}/);
+ assert.match(page,/formatNumber\(data.summary.availableBalance\)/);
+ assert.match(css,/\.ui-kpi-info:not\(\[open\]\) > \.ui-kpi-tooltip \{ display: none; \}/);
+ assert.match(css,/\.ui-kpi-tooltip \{[^}]*bottom: calc\(100% \+ 6px\); top: auto;/);
+});

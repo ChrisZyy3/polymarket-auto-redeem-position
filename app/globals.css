@@ -336,7 +336,9 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
 .ui-icon-button::-webkit-details-marker { display: none; }
 .ui-icon-button:hover { color: var(--ui-foreground); background: var(--ui-hover); }
 .ui-kpi-cell:has(.ui-kpi-info[open]) { z-index: 3; }
-.ui-kpi-tooltip { position: absolute; inset-inline: 10px; top: 49px; z-index: 4; padding: 10px; border: 1px solid var(--ui-line-strong); background: var(--ui-surface); color: var(--ui-foreground); box-shadow: var(--ui-dialog-shadow); border-radius: var(--ui-radius-inner); font-size: 12px; line-height: 1.55; }
+.ui-kpi-info:not([open]) > .ui-kpi-tooltip { display: none; }
+/* Keep explanatory popovers entirely above the KPI cell, never over its value. */
+.ui-kpi-tooltip { position: absolute; inset-inline: 8px; bottom: calc(100% + 6px); top: auto; z-index: 4; margin: 0; padding: 10px; border: 1px solid var(--ui-line-strong); background: var(--ui-surface); color: var(--ui-foreground); box-shadow: var(--ui-dialog-shadow); border-radius: var(--ui-radius-inner); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .ui-history-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-space-3); margin-top: var(--ui-space-3); }
 .ui-history-chart { padding: var(--ui-space-4); }
 .ui-history-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); min-width: 0; }
