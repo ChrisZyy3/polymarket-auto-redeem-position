@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ColumnDef,
   type SortingState,
@@ -32,9 +32,10 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { MarketTitle } from "@/app/components/market-title";
+import { ThemeSwitch } from "@/app/components/theme-switch";
 import { useConnection } from "wagmi";
 import { BrowserClobPanel } from "@/app/components/browser-clob-panel";
-import { SellPlanRow } from "@/app/components/sell-plan-row";
+import { SellPlanRow, getSellWorkspaceNumbers } from "@/app/components/sell-plan-row";
 import type { ClobOrder } from "@/lib/browser-clob";
 import type { SellReviewRequest } from "@/app/components/manual-sell-review";
 import { WalletConnectPanel } from "@/app/components/wallet-connect-panel";
@@ -42,8 +43,13 @@ import { CardToggle } from "@/app/components/card-toggle";
 import { PortfolioHistoryChart } from "@/app/components/portfolio-history-chart";
 import { calculateDailyPriceChange, type DailyPositionPoint } from "@/lib/position-change";
 import type { PortfolioHistoryMetrics, PortfolioSnapshot } from "@/lib/portfolio-history";
+import { shanghaiCalendarDay } from "@/lib/position-change";
 import { formatMarketPercentForTick } from "@/lib/price-format";
 import { buildTargetAprPlan, type PositionQuote } from "@/lib/position-quote";
+import {
+  BUY_TARGET_APR_STORAGE_KEY, DEFAULT_BUY_TARGET_APR, SELL_TARGET_APR_STORAGE_KEY,
+  resolveSellTargetAprInput, holdDecisionForPosition,
+} from "@/lib/position-apr-strategy";
 import type { EnrichedPosition } from "@/lib/types";
 
 // Structure definition for Dashboard statistics summary
@@ -51,8 +57,9 @@ import type { EnrichedPosition } from "@/lib/types";
 interface Summary {
   totalPositions: number;
   totalValue: number;
-  totalBalance: number;
-  availableBalance: number;
+  totalBalance: number | null;
+  availableBalance: number | null;
+  balanceStatus: "ok" | "unavailable";
   avgHoldApr: number;
 }
 
@@ -102,10 +109,9 @@ const HISTORY_KEY = "polymarket-dashboard-address-history";
 const MAX_HISTORY = 8;
 
 const HOLD_APR_THRESHOLD_KEY = "polymarket-dashboard-hold-apr-threshold";
-const AUTO_SELL_TARGET_MARK_APR_DEFAULT = 12;
 const AUTO_SELL_POLL_MS = 5 * 60 * 1000;
 const DEFAULT_HOLD_APR_THRESHOLD = 10; // Default 10% APR alert threshold / 默认 8% 的 APR 预警阈值
-const TARGET_APR_BY_ASSET_KEY = "polymarket-dashboard-target-apr-by-asset-v1";
+const TARGET_APR_BY_ASSET_KEY = SELL_TARGET_APR_STORAGE_KEY;
 const DUST_POSITION_VALUE_USD = 1;
 
 function parseTargetAprInput(value: string): number | null {
@@ -149,6 +155,10 @@ function formatNumber(value: number | null | undefined, digits = 2): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+}
+
+function formatUsd(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? "$" + formatNumber(value) : "—";
 }
 
 function formatSignedChange(value: number, decimals: number): string {
@@ -246,10 +256,14 @@ export default function Home() {
   const [expandedPositionKey, setExpandedPositionKey] = useState<string | null>(null);
   const [quoteStates, setQuoteStates] = useState<Record<string, QuoteState>>({});
   const [targetAprInputs, setTargetAprInputs] = useState<Record<string, string>>({});
+  const [buyTargetAprInputs, setBuyTargetAprInputs] = useState<Record<string, string>>({});
   const quoteRequestVersion = useRef(0);
   const quoteByAssetVersion = useRef<Record<string,number>>({});
   const queryRequestVersion = useRef(0);
   const isEnglish = language === "en";
+  const [tableDensity, setTableDensity] = useState<"comfortable"|"compact">("comfortable");
+  useEffect(() => { try { if(localStorage.getItem("poly:dashboard:density:v1")==="compact") setTableDensity("compact"); } catch {} }, []);
+  function changeTableDensity(next:"comfortable"|"compact") { setTableDensity(next); try {localStorage.setItem("poly:dashboard:density:v1",next);} catch {} }
   useEffect(()=>{
     setSellSelected([]);setSellQuantities({});
     setClobSnapshot({orders:null,ready:false});setReviewRequest(null);setOrderCenterRequest(null);
@@ -289,6 +303,17 @@ export default function Home() {
               : [],
           );
           setTargetAprInputs(Object.fromEntries(entries));
+        }
+      }
+      const storedBuyTargetApr = localStorage.getItem(BUY_TARGET_APR_STORAGE_KEY);
+      if (storedBuyTargetApr) {
+        const parsedBuy = JSON.parse(storedBuyTargetApr) as unknown;
+        if (typeof parsedBuy === "object" && parsedBuy !== null && !Array.isArray(parsedBuy)) {
+          const entries = Object.entries(parsedBuy).flatMap(([asset, value]) =>
+            typeof value === "number" && Number.isFinite(value) && value >= 0
+              ? [[asset, String(value)] as const] : [],
+          );
+          setBuyTargetAprInputs(Object.fromEntries(entries));
         }
       }
     } catch {
@@ -423,7 +448,8 @@ export default function Home() {
     position.holdApr !== null && Number.isFinite(position.holdApr) &&
     position.holdApr * 100 <= holdAprThreshold
   ).length, [positions, holdAprThreshold]);
-  const totalAssetValue = data?.summary.totalBalance ?? 0;
+  const totalAssetValue = data?.summary.totalBalance ?? null;
+  const cashBalanceUnavailable = data !== null && (data.summary.balanceStatus === "unavailable" || !Number.isFinite(data.summary.availableBalance));
   const marketValues = useMemo(() => {
     const values = new Map<string, number>();
     positions.forEach((position) => {
@@ -520,6 +546,39 @@ export default function Home() {
     }
   }
 
+  function resetSellTargetApr(asset: string) {
+    const nextInputs = { ...targetAprInputs };
+    delete nextInputs[asset];
+    setTargetAprInputs(nextInputs);
+    try {
+      localStorage.setItem(TARGET_APR_BY_ASSET_KEY, serializeTargetAprInputs(nextInputs));
+    } catch {
+      // Storage errors do not trigger transactions.
+    }
+  }
+
+  function handleBuyTargetAprChange(asset: string, value: string) {
+    if (value && !/^\d*(?:\.\d*)?$/.test(value)) return;
+    const nextInputs = { ...buyTargetAprInputs, [asset]: value };
+    setBuyTargetAprInputs(nextInputs);
+    try {
+      localStorage.setItem(BUY_TARGET_APR_STORAGE_KEY, serializeTargetAprInputs(nextInputs));
+    } catch {
+      // BUY analysis is entirely separate from SELL signing inputs.
+    }
+  }
+
+  function openSellWorkspaceFor(asset: string) {
+    setSellSelected([asset]);
+    setTradeMode('sell');
+    setPositionsExpanded(true);
+    setExpandedPositionKey(null);
+    window.requestAnimationFrame(() =>
+      document.getElementById("positions-table-content")?.scrollIntoView({behavior:"smooth",block:"nearest"})
+    );
+    // Do not automatically open preflight, sign or POST.
+  }
+
   function handleQuoteToggle(position: EnrichedPosition) {
     const key = getPositionKey(position);
     if (expandedPositionKey === key) {
@@ -552,10 +611,10 @@ export default function Home() {
           const quoteKey = getPositionKey(position);
           const quoteExpanded = expandedPositionKey === quoteKey;
           const quoteToggleLabel = quoteExpanded
-            ? (isEnglish ? "Hide live bid and ask APR" : "收起实时盘口 APR")
-            : (isEnglish ? "Show live bid and ask APR" : "展开实时盘口 APR");
+            ? (isEnglish ? "Hide position detail" : "收起仓位详情")
+            : (isEnglish ? "Show position detail" : "展开仓位详情");
           return (
-            <div className="w-[260px] min-w-[260px] md:w-[380px] md:min-w-[380px] xl:w-[420px] xl:min-w-[420px]">
+            <div className="ui-market-column">
               <div className="flex items-start gap-2 md:block">
                 <MarketTitle
                   key={quoteKey}
@@ -570,7 +629,7 @@ export default function Home() {
                     onClick={() => handleQuoteToggle(position)}
                     aria-expanded={quoteExpanded}
                     aria-label={quoteToggleLabel}
-                    title={isEnglish ? "Market APR" : "查看盘口 APR"}
+                    title={isEnglish ? "Position detail" : "仓位详情"}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-cyan-500/20 bg-cyan-500/5 text-cyan-400 transition-colors hover:border-cyan-400/50 hover:bg-cyan-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 md:hidden"
                   >
                     {quoteExpanded ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
@@ -583,10 +642,10 @@ export default function Home() {
                   onClick={() => handleQuoteToggle(position)}
                   aria-expanded={quoteExpanded}
                   aria-label={quoteToggleLabel}
-                  className="mt-2 hidden items-center gap-1 rounded-md border border-cyan-500/20 bg-cyan-500/5 px-2 py-1 text-[10px] font-semibold text-cyan-400 transition-colors hover:border-cyan-400/50 hover:bg-cyan-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 md:inline-flex"
+                  className="ui-detail-toggle mt-1 hidden items-center gap-1 md:inline-flex"
                 >
                   {quoteExpanded ? <ChevronUp className="h-3 w-3" aria-hidden="true" /> : <ChevronDown className="h-3 w-3" aria-hidden="true" />}
-                  {isEnglish ? "Market APR" : "查看盘口 APR"}
+                  {isEnglish ? "Position details" : "仓位详情"}
                 </button>
               ) : null}
             </div>
@@ -616,17 +675,17 @@ export default function Home() {
             ? holdingReturn >= 0 ? "text-emerald-400" : "text-rose-400"
             : "text-slate-500";
           return (
-            <div className="font-mono">
+            <div className="ui-number">
               <div className="whitespace-nowrap">
                 <span className="font-medium text-slate-400">{formatPercent(avgPrice, 1)}</span>
                 <span className="mx-1 text-slate-600">→</span>
-                <span className={`font-bold ${currentPriceColor}`}>{formatPercent(curPrice, 1)}</span>
+                <span className={`font-semibold ${currentPriceColor}`}>{formatPercent(curPrice, 1)}</span>
               </div>
               {/* Mobile: consolidate performance under Entry → Current.
                   On desktop, keep the dedicated sortable P&L / Return column. */}
               <div className="mt-1 whitespace-nowrap text-xs md:hidden">
                 <span className="sr-only">{isEnglish ? "P&L" : "持有盈亏"}</span>
-                <span className={`font-bold ${cashPnlClass}`}>
+                <span className={`font-semibold ${cashPnlClass}`}>
                   {hasCashPnl
                     ? `${cashPnl >= 0 ? "+" : "-"}${formatMoneyCompact(Math.abs(cashPnl))}`
                     : "—"}
@@ -684,7 +743,7 @@ export default function Home() {
             return <span title={hasRecentReference
               ? (isEnglish ? "No comparable price in the most recent snapshot" : "最近有效快照中没有可比较的有效价格")
               : (isEnglish ? "Yesterday's valid price is unavailable" : "昨日没有可比较的有效价格")}
-              className="inline-flex min-w-[88px] items-center font-mono text-sm text-slate-500">—</span>;
+              className="inline-flex min-w-[88px] items-center ui-number text-sm text-slate-500">—</span>;
           }
           const color = change.rate > 0 ? "text-emerald-400" :
             change.rate < 0 ? "text-rose-400" : "text-slate-300";
@@ -698,7 +757,7 @@ export default function Home() {
                 ? `Yesterday ${reference} (Beijing): ${formatPercent(change.previousPrice, 2)} → ${formatPercent(row.original.curPrice, 2)}. Daily snapshot, not rolling 24 hours.`
                 : `昨日参考 ${reference}（北京时间）：${formatPercent(change.previousPrice, 2)} → ${formatPercent(row.original.curPrice, 2)}；非滚动 24 小时。`);
           return (
-            <span className="flex min-w-[88px] flex-col gap-0.5 font-mono" title={description}
+            <span className="flex min-w-[88px] flex-col gap-0.5 ui-number" title={description}
               aria-label={description}>
               <span className={`whitespace-nowrap text-sm font-semibold ${color}`}>
                 {formatSignedChange(change.rate * 100, 2)}%
@@ -716,10 +775,10 @@ export default function Home() {
         cell: ({ row, getValue }) => {
           const marketKey = row.original.conditionId || row.original.eventSlug || row.original.slug || row.original.asset;
           const marketValue = marketValues.get(marketKey) ?? 0;
-          const positionWeight = totalAssetValue > 0 ? marketValue / totalAssetValue : 0;
-          const isHighConcentration = positionWeight > 0.3;
-          const isConcentrated = positionWeight > 0.2;
-          const riskClass = isHighConcentration
+          const positionWeight = totalAssetValue !== null && Number.isFinite(totalAssetValue) && totalAssetValue > 0 ? marketValue / totalAssetValue : null;
+          const isHighConcentration = positionWeight !== null && positionWeight > 0.3;
+          const isConcentrated = positionWeight !== null && positionWeight > 0.2;
+          const riskClass = positionWeight === null ? "text-slate-500" : isHighConcentration
             ? "text-rose-400"
             : isConcentrated
               ? "text-amber-400"
@@ -732,12 +791,12 @@ export default function Home() {
                 ? "Market position value as a share of total asset value"
                 : "该市场持仓市值占资产总价值的比例"}
             >
-              <span className="font-mono font-bold text-slate-200">
+              <span className="ui-number font-semibold text-slate-200">
                 ${formatNumber(getValue<number>())}
               </span>
               <span className="flex items-center gap-1 text-xs font-semibold">
                 <span className="text-slate-500">{isEnglish ? "Asset share" : "仓位占比"}</span>
-                <span className={`font-mono ${riskClass}`}>{formatPercent(positionWeight)}</span>
+                <span className={`ui-number ${riskClass}`}>{formatPercent(positionWeight)}</span>
               </span>
             </div>
           );
@@ -762,9 +821,9 @@ export default function Home() {
           return (
             <div
               title={isEnglish ? "Sort by holding P&L" : "按持有收益金额排序"}
-              className="flex min-w-28 flex-col gap-0.5 font-mono"
+              className="flex min-w-28 flex-col gap-0.5 ui-number"
             >
-              <span className={`whitespace-nowrap font-bold ${cashPnlClass}`}>
+              <span className={`whitespace-nowrap font-semibold ${cashPnlClass}`}>
                 {hasCashPnl
                   ? `${cashPnl >= 0 ? "+" : "-"}${formatMoneyCompact(Math.abs(cashPnl))}`
                   : "—"}
@@ -795,15 +854,15 @@ export default function Home() {
             Math.abs(holdApr - markApr) > 1e-9;
           return (
             <span
-              className={`flex min-w-24 items-center gap-1 font-mono font-bold ${
-                isLow ? "text-rose-300" : "text-emerald-400"
+              className={`flex min-w-24 items-center gap-1 ui-number font-semibold ${
+                holdApr === null || !Number.isFinite(holdApr) ? "text-slate-500" : isLow ? "text-amber-300" : "text-slate-100"
               }`}
             >
               {isLow && <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
               <span className="flex flex-col gap-0.5">
                 <span>{formatPercent(holdApr)}</span>
                 {showBreakdown && (
-                  <span className="text-[10px] font-medium text-slate-400">
+                  <span className="text-[11px] font-medium text-slate-400">
                     {isEnglish ? "Mark" : "市场"} {formatPercent(markApr)}
                     {holdingRewardEligible === true && holdingRewardApr > 0
                       ? ` + Reward ${formatPercent(holdingRewardApr)}`
@@ -824,7 +883,7 @@ export default function Home() {
           return (
             <div className="flex min-w-28 flex-col gap-0.5">
               <span className="font-medium text-slate-200">{formatSettlementDate(row.original.endDate, language)}</span>
-              <span className="font-mono text-xs text-slate-400">
+              <span className="ui-number text-xs text-slate-400">
                 {isEnglish ? `${days} days left` : `剩余 ${days} 天`}
               </span>
             </div>
@@ -956,6 +1015,20 @@ export default function Home() {
   // empty/loading state explicit instead of conditionally removing the whole
   // statistics and positions sections.
   const emptyMetricValue = isEnglish ? "No data yet" : "等待查询";
+  const historyStart = portfolioHistory?.metrics.firstRecordedAt;
+  const historyLatest = portfolioHistory?.metrics.latestRecordedAt;
+  const yesterdayRecordedAt = portfolioHistory?.metrics.yesterdayRecordedAt;
+  const firstDay = historyStart && Number.isFinite(Date.parse(historyStart))
+    ? shanghaiCalendarDay(new Date(historyStart)) : null;
+  const firstDayLabel = firstDay ? firstDay.slice(5).replace("-", "/") : null;
+  const historyReference = historyLatest
+    ? formatShanghaiReference(historyLatest, language) : null;
+  const historyHint = isEnglish
+    ? "Recorded total asset changes, not realized P/L; deposits and withdrawals can affect them. All timestamps are Beijing time."
+    : "基于已记录的资产总值变化，并非已实现收益；充值和提现也会影响结果。时间均为北京时间。";
+  const dailyHistoryHint = isEnglish
+    ? "Today's recorded total assets versus yesterday's recorded total assets. Both Beijing calendar days must have a snapshot. Not a rolling 24-hour return."
+    : "按北京时间比较今日与昨日的总资产快照；任一天缺失均不计算，并非滚动24小时收益。";
   const fetchedAtLabel = data
     ? `${isEnglish ? "Updated" : "数据获取于"} ${formatDateTime(data.fetchedAt, language)}`
     : loading
@@ -968,34 +1041,36 @@ export default function Home() {
       : (isEnglish ? "Enter a wallet address and click Analyze." : "请输入钱包地址并点击查询分析，查看仓位数据。");
 
   return (
-    <main id="main-content" className="ui-main relative z-10 mx-auto w-full max-w-[1440px] px-3 pb-16 pt-4 sm:px-6 sm:pt-6 xl:px-8">
+    <main id="main-content" className="ui-main ui-workspace relative z-10 mx-auto w-full">
       
       {/* 
         * Dashboard Header Brand & Description
         * 顶部系统主标题与装饰标徽
         */}
-      <div className="ui-hero flex flex-col justify-between gap-5 px-5 py-6 sm:px-7 sm:py-7 md:flex-row md:items-center">
+      <div className="ui-hero ui-page-header flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="ui-eyebrow mb-3">
+          <div className="ui-eyebrow mb-2">
             <span className="ui-brand-icon"><Zap className="h-4 w-4" aria-hidden="true"/></span>
-            Polymarket Portfolio Analyzer
+            Polymarket · Portfolio
           </div>
-          <h1 className="max-w-3xl text-balance bg-gradient-to-r from-white via-slate-100 to-sky-200 bg-clip-text text-[1.7rem] font-bold leading-[1.2] tracking-[-0.035em] text-transparent sm:text-[2rem] md:text-[2.2rem]">
-            {isEnglish ? "Portfolio & Returns Monitor" : "自动持仓监控与收益看板"}
+          <h1 className="ui-page-title text-balance">
+            {isEnglish ? "Portfolio overview" : "持仓收益概览"}
           </h1>
-          <p className="mt-3 max-w-2xl text-[13px] leading-6 text-slate-400 sm:text-sm">
+          <p className="ui-page-description mt-1 max-w-2xl">
             {isEnglish
               ? "Estimate annualized returns to settlement at current prices, and flag low-APR, losing, and redeemable positions."
               : "按当前价格计算到期年化，快速识别低 APR、亏损和可赎回仓位。"}
           </p>
         </div>
-        <div className="ui-segmented self-start md:self-auto" aria-label={isEnglish ? "Language" : "语言"}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
+        <ThemeSwitch language={language} />
+        <div className="ui-segmented" aria-label={isEnglish ? "Language" : "语言"}>
           <Languages className="ml-2 h-4 w-4 text-cyan-400" aria-hidden="true" />
           <button
             type="button"
             onClick={() => changeLanguage("zh")}
             aria-pressed={!isEnglish}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${!isEnglish ? "bg-cyan-400 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${!isEnglish ? "font-semibold" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
           >
             中文
           </button>
@@ -1003,33 +1078,26 @@ export default function Home() {
             type="button"
             onClick={() => changeLanguage("en")}
             aria-pressed={isEnglish}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${isEnglish ? "bg-cyan-400 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${isEnglish ? "font-semibold" : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"}`}
           >
             EN
           </button>
         </div>
+        </div>
       </div>
 
-      <WalletConnectPanel language={language} />
-      {isConnected && <div role="status" className="ui-surface-subtle mt-3 px-4 py-3 text-xs leading-5 text-slate-300">
-        {profileStatus === "loading" ? (isEnglish ? "Looking up Polymarket profile…" : "正在查找 Polymarket 账户…") :
-         profileStatus === "found" ? <span className="break-all">{isEnglish ? "Polymarket position address" : "Polymarket 持仓地址"}: <span className="font-mono text-cyan-200">{profileAddress}</span>{isEnglish ? " · Check against your Polymarket profile." : " · 请与 Polymarket 个人资料中的地址核对。"}</span> :
-         profileStatus === "not_found" ? (isEnglish ? "No public profile found. Enter the position address manually." : "未找到公开资料，请手动输入 Polymarket 持仓地址。") :
-         profileStatus === "invalid_profile" ? (isEnglish ? "Profile has no valid position address. Enter it manually." : "公开资料未返回有效持仓地址，请手动输入。") :
-         profileStatus === "unavailable" ? (isEnglish ? "Profile lookup unavailable. Enter the position address manually or reconnect to retry." : "账户查询暂不可用，请手动输入持仓地址，或重新连接重试。") : null}
-      </div>}
+
 
       {/* 
         * Search Bar & Configurations Container
         * 地址检索框与年化告警阈值调节面板
         */}
-      <div className="mt-5 grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <section className="ui-account-grid ui-surface" aria-label={isEnglish?"Account workspace":"账户工作区"}>
         
         {/* Search Address Input Card / 钱包地址查询输入卡片 */}
-        <div className="ui-surface p-4 sm:p-5 lg:col-span-2">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/35 to-transparent"></div>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+        <div className="ui-account-main min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="ui-section-label flex items-center gap-2">
               <Wallet className="h-4 w-4 text-cyan-400" aria-hidden="true" />
               {isEnglish ? "Wallet analysis" : "账户检索与分析"}
             </h2>
@@ -1057,7 +1125,7 @@ export default function Home() {
                 value={address}
                 onChange={(e) => { profileRequestVersion.current += 1; setProfileStatus(status => status === "loading" ? "idle" : status); setAddress(e.target.value); }}
                 placeholder={isEnglish ? "EVM wallet address, e.g. 0x1234…" : "输入 EVM 钱包地址，如 0x1234…"}
-                className="ui-input h-11 w-full py-2.5 pl-3.5 pr-11 font-mono text-sm placeholder:font-sans placeholder:text-slate-500"
+                className="ui-input h-10 w-full pl-3 pr-11 font-mono text-sm placeholder:font-sans placeholder:text-slate-500"
               />
               {address && (
                 <button
@@ -1074,7 +1142,7 @@ export default function Home() {
             <button
               type="submit"
               disabled={loading}
-              className="ui-button-primary h-11 cursor-pointer px-6 text-sm disabled:cursor-wait"
+              className="ui-button-primary h-10 cursor-pointer px-5 text-sm disabled:cursor-wait"
             >
               {loading ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Search aria-hidden="true" className="h-4 w-4" />}
               {isEnglish ? "Analyze" : "查询分析"}
@@ -1083,7 +1151,7 @@ export default function Home() {
 
           {/* Search History Badges List / 历史检索地址胶囊徽章列表 */}
           {history.length > 0 && (
-            <div className="mt-4 flex items-center gap-2 overflow-x-auto overscroll-x-contain pb-1 pt-1" aria-label={isEnglish ? "Recent wallet searches" : "最近查询的钱包"}>
+            <div className="mt-2.5 flex items-center gap-2 overflow-x-auto overscroll-x-contain pb-1" aria-label={isEnglish ? "Recent wallet searches" : "最近查询的钱包"}>
               <span className="shrink-0 text-xs font-medium text-slate-400">{isEnglish ? "Recent" : "最近"}</span>
               {history.map((addr) => (
                 <span
@@ -1111,20 +1179,29 @@ export default function Home() {
               ))}
             </div>
           )}
+          <div className="ui-account-wallet">
+      <WalletConnectPanel language={language} embedded />
+      {isConnected && <div role="status" className="ui-profile-line mt-2 break-words text-xs leading-5 text-slate-400">
+        {profileStatus === "loading" ? (isEnglish ? "Looking up Polymarket profile…" : "正在查找 Polymarket 账户…") :
+         profileStatus === "found" ? <span className="break-all">{isEnglish ? "Polymarket position address" : "Polymarket 持仓地址"}: <span className="font-mono text-cyan-200">{profileAddress}</span>{isEnglish ? " · Check against your Polymarket profile." : " · 请与 Polymarket 个人资料中的地址核对。"}</span> :
+         profileStatus === "not_found" ? (isEnglish ? "No public profile found. Enter the position address manually." : "未找到公开资料，请手动输入 Polymarket 持仓地址。") :
+         profileStatus === "invalid_profile" ? (isEnglish ? "Profile has no valid position address. Enter it manually." : "公开资料未返回有效持仓地址，请手动输入。") :
+         profileStatus === "unavailable" ? (isEnglish ? "Profile lookup unavailable. Enter the position address manually or reconnect to retry." : "账户查询暂不可用，请手动输入持仓地址，或重新连接重试。") : null}
+      </div>}
+          </div>
         </div>
 
         {/* Global Warnings Parameter Card / 报警参数面板卡片 */}
-        <div className="ui-surface p-4 sm:p-5">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/25 to-transparent"></div>
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-100">
+        <div className="ui-account-settings min-w-0">
+          <h2 className="ui-section-label mb-3 flex items-center gap-2">
             <Percent className="h-4 w-4 text-indigo-300" aria-hidden="true" />
             {isEnglish ? "Hold APR threshold" : "继续持有 APR 警报阈值"}
           </h2>
           <div className="flex flex-col gap-3">
             <label htmlFor="hold-apr-threshold" className="text-xs leading-5 text-slate-400">
               {isEnglish
-                ? "Highlights positions below this combined APR. Cloudflare alerts use a separate 10% threshold."
-                : "综合持有 APR 低于此值时高亮；Cloudflare 推送阈值独立设为 10%。"}
+                ? "Combined holding APR watch threshold and default SELL target Mark APR (different bases). Per-position SELL overrides stay unchanged. Cloudflare alerts use a separate 10% threshold."
+                : "综合持有 APR 预警线，同时作为 SELL 目标 Mark APR 默认值（口径不同）。单仓自定义不变；Cloudflare 独立阈值为 10%。"}
             </label>
             <div className="relative mt-1">
               <input
@@ -1137,13 +1214,13 @@ export default function Home() {
                 step="0.5"
                 value={holdAprThreshold}
                 onChange={handleThresholdChange}
-                className="ui-input h-11 w-full px-3.5 py-2.5 font-mono text-sm font-semibold"
+                className="ui-input ui-number h-10 w-full px-3 pr-10 text-sm font-semibold"
               />
               <span aria-hidden="true" className="pointer-events-none absolute right-4 top-3 text-sm font-bold text-indigo-300">%</span>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* 
         * Error prompt feedback overlay
@@ -1163,40 +1240,50 @@ export default function Home() {
         * 账户总体业绩卡片与统计分析结果：查询前保留完整页面骨架
         */}
       {/* Dashboard Summary Statistics Cards Grid / 指标概览区块 */}
-      <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <section className="ui-kpi-grid" aria-label={isEnglish?"Asset summary":"资产概览"}>
             <SummaryCard
+              primary
               label={isEnglish ? "Total portfolio value" : "资产总价值"}
-              value={data ? `$${formatNumber(data.summary.totalBalance)}` : "—"}
+              value={formatUsd(data?.summary.totalBalance)}
               icon={<DollarSign className="h-4 w-4 text-cyan-400" />}
-              glowColor="cyan"
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
             <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
-              value={data ? `$${formatNumber(data.summary.availableBalance)}` : "—"}
+              value={formatUsd(data?.summary.availableBalance)}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
-              glowColor="green"
               tooltip={isEnglish ? "Liquid pUSD available for trading" : "钱包中可用于买入市场的流动 pUSD 现金总额"}
             />
             <SummaryCard
               label={isEnglish ? "Position value" : "当前持仓市值"}
-              value={data ? `$${formatNumber(data.summary.totalValue)}` : "—"}
+              value={formatUsd(data?.summary.totalValue)}
               icon={<Activity className="h-4 w-4 text-indigo-400" />}
-              glowColor="purple"
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
             />
             <SummaryCard
+              primary
               label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
               value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
               icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
-              glowColor="purple"
               tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
             />
-      </div>
 
-     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      </section>
+      {cashBalanceUnavailable && (
+        <p role="status" className="ui-balance-notice">
+          <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+          {isEnglish
+            ? "Cash balance temporarily unavailable. Total portfolio value and asset shares are unknown; positions and holding APR are still available. Analyze again to retry."
+            : "链上余额暂不可用，资产总价值及仓位占比暂无法确认。持仓市值和综合持有 APR 仍可查看，请重新查询。"}
+        </p>
+      )}
+
+      <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
+        <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
+          <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
-          label={isEnglish ? "Change since first record" : "记录以来变化 / 年化"}
+          label={firstDayLabel ? (isEnglish ? `Since ${firstDayLabel} / Ann.` : `${firstDayLabel}以来变化 / 年化`) : (isEnglish ? "Change since first record" : "记录以来变化 / 年化")}
+          tooltip={[historyStart ? formatShanghaiReference(historyStart, language) : null, historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.changeSinceStart,
             portfolioHistory?.metrics.balanceChangeSinceStart,
@@ -1206,7 +1293,19 @@ export default function Home() {
           icon={<Database className="h-4 w-4 text-cyan-400" />}
         />
         <HistoryMetric
+          label={isEnglish ? "Change vs yesterday" : "较昨日变化"}
+          value={data ? formatHistoryChange(
+            portfolioHistory?.metrics.change1d,
+            portfolioHistory?.metrics.balanceChange1d,
+            isEnglish,
+          ) : emptyMetricValue}
+          tooltip={[yesterdayRecordedAt ? formatShanghaiReference(yesterdayRecordedAt, language) : null, historyReference, dailyHistoryHint, historyHint].filter(Boolean).join(" · ")}
+          note={data ? (!portfolioHistory ? (isEnglish ? "History read unavailable" : "历史数据读取失败") : portfolioHistory.metrics.change1d == null ? (isEnglish ? "Daily reference unavailable" : "今日或昨日数据不足") : historyReference ? (isEnglish ? `Snapshot: ${historyReference}` : `快照：${historyReference}`) : undefined) : undefined}
+          icon={<CalendarClock className="h-4 w-4 text-slate-400" />}
+        />
+        <HistoryMetric
           label={isEnglish ? "7-day change" : "7 日变化 / 年化"}
+          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change7d,
             portfolioHistory?.metrics.balanceChange7d,
@@ -1217,6 +1316,7 @@ export default function Home() {
         />
         <HistoryMetric
           label={isEnglish ? "30-day change" : "30 日变化 / 年化"}
+          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change30d,
             portfolioHistory?.metrics.balanceChange30d,
@@ -1225,17 +1325,22 @@ export default function Home() {
           ) : emptyMetricValue}
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
-      </div>
-
-      <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
+        </div>
+        {data && !loading && !portfolioHistory && (
+          <p role="status" className="ui-balance-notice">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+            {isEnglish ? "Portfolio history could not be loaded. Analyze again to retry. Live holdings remain available." : "历史资产数据读取失败，请重新查询；实时持仓不受影响。"}
+          </p>
+        )}
+        <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
+      </section>
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
-      <div className="ui-surface relative mt-7 overflow-hidden">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
+      <div className="ui-surface ui-position-workspace relative overflow-hidden">
 
-        <div className="flex flex-col gap-4 border-b border-slate-700/35 bg-slate-900/30 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="ui-section-toolbar flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-100">
+            <h2 className="ui-section-title flex items-center gap-2">
               <Activity className="h-5 w-5 text-cyan-400" aria-hidden="true" />
               {isEnglish ? "Positions & Trading" : "仓位与交易"}
             </h2>
@@ -1263,13 +1368,17 @@ export default function Home() {
               {isEnglish ? "Swipe horizontally to view more columns" : "左右滑动查看完整仓位数据"}
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs lg:justify-end">
              <div role="group" aria-label={isEnglish?"Position table mode":"仓位表模式"} className="ui-segmented">
                <button type="button" aria-pressed={tradeMode==='yield'} onClick={()=>{setTradeMode('yield');setPositionsExpanded(true);}}
                  className={tradeMode==='yield'?"rounded-md bg-cyan-500/20 px-3 py-2 font-semibold text-cyan-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"Holdings & yield":"持仓收益"}</button>
                <button type="button" aria-pressed={tradeMode==='sell'} onClick={()=>{setTradeMode('sell');setPositionsExpanded(true);}}
                  className={tradeMode==='sell'?"rounded-md bg-indigo-500/20 px-3 py-2 font-semibold text-indigo-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"SELL planning":"卖出规划"}</button>
              </div>
+            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented hidden sm:inline-flex">
+              <button type="button" aria-pressed={tableDensity==="comfortable"} onClick={()=>changeTableDensity("comfortable")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Roomy":"舒适"}</button>
+              <button type="button" aria-pressed={tableDensity==="compact"} onClick={()=>changeTableDensity("compact")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Compact":"紧凑"}</button>
+            </div>
             <button type="button" disabled={!isConnected||!profileAddress||profileAddress.toLowerCase()!==address.trim().toLowerCase()} onClick={()=>openOrderCenter()}
               title={!isConnected?(isEnglish?"Connect wallet first":"请先连接钱包"):undefined}
               className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-not-allowed">
@@ -1289,7 +1398,7 @@ export default function Home() {
 
 
         <BrowserClobPanel profileAddress={profileAddress} queryAddress={address} positions={positions} language={language}
-          activeMode={tradeMode} targetAprInputs={targetAprInputs}
+          activeMode={tradeMode} targetAprInputs={targetAprInputs} defaultTargetAprPercent={holdAprThreshold}
           selectedAssets={sellSelected} proposedQuantities={sellQuantities}
           onQuantityChange={(asset,value)=>setSellQuantities(old=>({...old,[asset]:value}))}
           reviewRequest={reviewRequest} orderCenterRequest={orderCenterRequest}
@@ -1315,9 +1424,9 @@ export default function Home() {
           aria-label={isEnglish ? "Scrollable positions table" : "可横向滚动的仓位明细表"}
           id="positions-table-content"
           hidden={!positionsExpanded}
-          className="overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400/70"
+          className="ui-table-viewport overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400/70"
         >
-          <table className="ui-table w-full border-collapse text-left text-sm tabular-nums">
+          <table className="ui-table ui-positions-table w-full border-collapse text-left tabular-nums" data-density={tableDensity} data-mode={tradeMode}>
             {tradeMode==='yield'?<>
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -1327,6 +1436,7 @@ export default function Home() {
                     return (
                       <th
                         key={header.id}
+                        data-column={header.column.id}
                         scope="col"
                         aria-sort={sortDirection === "asc" ? "ascending" : sortDirection === "desc" ? "descending" : "none"}
                         className={`whitespace-nowrap px-2 py-2.5 font-semibold md:px-4 ${header.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}
@@ -1360,20 +1470,30 @@ export default function Home() {
                   <Fragment key={row.id}>
                     <tr className="group transition-colors duration-150 hover:bg-slate-800/30 focus-within:bg-slate-800/25">
                       {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id} className={`px-2 py-4 align-middle whitespace-nowrap md:px-4 ${cell.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}>
+                        <td key={cell.id} data-column={cell.column.id} className={`px-2 py-3 align-middle whitespace-nowrap md:px-4 ${cell.column.id === "holdingPerformance" ? "hidden md:table-cell" : ""}`}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       ))}
                     </tr>
                     {isExpanded ? (
-                      <tr className="bg-slate-950/40">
+                      <tr className="ui-detail-row bg-slate-950/40">
                         <td colSpan={columns.length} className="px-2 pb-5 pt-1 align-top whitespace-normal md:px-4">
                           <PositionQuotePanel
                             position={row.original}
                             quoteState={quoteStates[positionKey]}
-                            targetAprInput={targetAprInputs[row.original.asset] ?? String(AUTO_SELL_TARGET_MARK_APR_DEFAULT)}
+                            sellTargetAprInput={resolveSellTargetAprInput(row.original.asset,targetAprInputs,holdAprThreshold).value}
+                            sellTargetCustom={resolveSellTargetAprInput(row.original.asset,targetAprInputs,holdAprThreshold).source==='custom'}
+                            buyTargetAprInput={buyTargetAprInputs[row.original.asset] ?? String(DEFAULT_BUY_TARGET_APR)}
+                            globalAprThreshold={holdAprThreshold}
+                            orders={clobSnapshot.orders}
+                            ordersReady={clobSnapshot.ready}
+                            proposedQuantity={sellQuantities[row.original.asset]}
                             language={language}
-                            onTargetAprChange={(value) => handleTargetAprChange(row.original.asset, value)}
+                            onSellTargetAprChange={(value) => handleTargetAprChange(row.original.asset, value)}
+                            onSellTargetReset={() => resetSellTargetApr(row.original.asset)}
+                            onBuyTargetAprChange={(value) => handleBuyTargetAprChange(row.original.asset, value)}
+                            onPlanSell={() => openSellWorkspaceFor(row.original.asset)}
+                            onOpenOrders={() => openOrderCenter(row.original.asset)}
                             onRefresh={() => handleQuoteRefresh(row.original)}
                           />
                         </td>
@@ -1395,25 +1515,28 @@ export default function Home() {
             </tbody>
            </>:<>
             <thead><tr className="border-b border-slate-800 bg-slate-950/75 text-left text-xs text-slate-300">
-              {(isEnglish?["Pick","Market / outcome","Mark APR","Target APR","SELL limit","Holdings / open SELL","Proposed shares","Status","Action"]:
-                ["选","市场 / 方向","Mark APR","目标 APR","SELL 限价","持仓 / 已有 SELL","拟卖份额","状态","操作"])
-                .map(label=><th key={label} scope="col" className="whitespace-nowrap px-2 py-3 font-semibold">{label}</th>)}
+              {(isEnglish?["Pick","Market / outcome","APR strategy","SELL limit","Shares / orders","Status / action"]:
+                ["选","市场 / 方向","APR 策略","SELL 限价","份额 / 挂单","状态 / 操作"])
+                .map((label,index)=><th key={label} data-column={["select","title","sellApr","sellPrice","sellShares","sellAction"][index]} scope="col" className="whitespace-nowrap px-3 py-3 font-semibold">{label}</th>)}
             </tr></thead>
             <tbody>
               {table.getRowModel().rows.map(row=>{
                 const p=row.original,cached=sharedSellQuotes[p.asset];
                 const quote=cached&&Date.now()-cached.fetchedAt<5*60*1000?cached.quote:null;
                 return <SellPlanRow key={p.asset} position={p} language={language}
-                  aprInput={targetAprInputs[p.asset]??String(AUTO_SELL_TARGET_MARK_APR_DEFAULT)}
+                  aprInput={resolveSellTargetAprInput(p.asset,targetAprInputs,holdAprThreshold).value}
+                  aprCustom={resolveSellTargetAprInput(p.asset,targetAprInputs,holdAprThreshold).source==='custom'}
+                  globalAprThreshold={holdAprThreshold}
                   quantityInput={sellQuantities[p.asset]} quote={quote} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready}
                   selected={sellSelected.includes(p.asset)}
                   onAprChange={value=>handleTargetAprChange(p.asset,value)}
+                  onAprReset={()=>resetSellTargetApr(p.asset)}
                   onQuantityChange={value=>setSellQuantities(old=>({...old,[p.asset]:value}))}
                   onSelect={checked=>setSellSelected(old=>checked?[...new Set([...old,p.asset])]:old.filter(id=>id!==p.asset))}
                   onReview={()=>beginReview('single',p.asset)} onOpenOrders={()=>openOrderCenter(p.asset)}
                   onRefreshQuote={()=>void loadPositionQuote(p,holdAprThreshold,true)}/>;
               })}
-              {positions.length===0&&<tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-400">{emptyPositionsMessage}</td></tr>}
+              {positions.length===0&&<tr><td colSpan={6} className="px-4 py-12 text-center text-sm text-slate-400">{emptyPositionsMessage}</td></tr>}
             </tbody>
            </>}
           </table>
@@ -1424,162 +1547,171 @@ export default function Home() {
 }
 
 function PositionQuotePanel({
-  position,
-  quoteState,
-  targetAprInput,
-  language,
-  onTargetAprChange,
-  onRefresh,
-}: {
-  position: EnrichedPosition;
-  quoteState?: QuoteState;
-  targetAprInput: string;
-  language: Language;
-  onTargetAprChange: (value: string) => void;
-  onRefresh: () => void;
-}) {
-  const isEnglish = language === "en";
-  const quote = quoteState?.quote;
-  const isLoading = quoteState?.status === "loading";
-  const targetAprPercent = parseTargetAprInput(targetAprInput);
-  const targetAprPlan = quote && targetAprPercent !== null
-    ? buildTargetAprPlan({
-        targetAprPercent,
-        daysToSettle: quote.daysToSettle,
-        bestBid: quote.bestBid,
-        bestAsk: quote.bestAsk,
-        tickSize: quote.tickSize,
-      })
-    : null;
-  const targetAprInputId = `target-apr-${position.asset}`;
-  const targetAprHelpId = `${targetAprInputId}-help`;
-  const hasInvalidTargetApr = targetAprInput.trim() !== "" && targetAprPercent === null;
-  return (
-    <div className="ui-inset p-4 sm:p-5">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-sm font-bold text-slate-100">
-              {isEnglish ? "Live order-book conditional APR" : "实时盘口条件 APR"}
-            </h4>
-            <span className="rounded-full border border-slate-700 bg-slate-950/70 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-              {position.outcome}
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs leading-5 text-slate-400">
-            {isEnglish
-              ? "Gross annualized return if this outcome settles at $1. This panel never places orders."
-              : "假设该结果最终结算为 $1 的单利年化收益；这里只读取盘口，不执行下单。"}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={isLoading}
-          className="ui-button-secondary shrink-0 self-start px-3 py-2 text-xs disabled:cursor-wait"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
-          {isEnglish ? "Refresh quote" : "刷新报价"}
-        </button>
+  position,quoteState,sellTargetAprInput,sellTargetCustom,buyTargetAprInput,globalAprThreshold,
+  orders,ordersReady,proposedQuantity,language,onSellTargetAprChange,onSellTargetReset,
+  onBuyTargetAprChange,onPlanSell,onOpenOrders,onRefresh
+}:{
+  position:EnrichedPosition;quoteState?:QuoteState;sellTargetAprInput:string;sellTargetCustom:boolean;
+  buyTargetAprInput:string;globalAprThreshold:number;orders:ClobOrder[]|null;ordersReady:boolean;
+  proposedQuantity:string|undefined;language:Language;onSellTargetAprChange:(v:string)=>void;
+  onSellTargetReset:()=>void;onBuyTargetAprChange:(v:string)=>void;
+  onPlanSell:()=>void;onOpenOrders:()=>void;onRefresh:()=>void;
+}){
+  const en=language==="en";
+  const [view,setView]=useState<"overview"|"buy">("overview");
+  const quote=quoteState?.quote,loading=quoteState?.status==="loading";
+  const decision=holdDecisionForPosition(position,globalAprThreshold);
+  const low=decision==="consider_exit";
+  const sell=getSellWorkspaceNumbers(position,quote??null,sellTargetAprInput,proposedQuantity,orders,ordersReady);
+  const plan=sell.plan;
+  const buyApr=parseTargetAprInput(buyTargetAprInput);
+  const buyPlan=quote&&buyApr!==null?buildTargetAprPlan({
+    targetAprPercent:buyApr,daysToSettle:quote.daysToSettle,bestBid:quote.bestBid,
+    bestAsk:quote.bestAsk,tickSize:quote.tickSize
+  }):null;
+  const price=(value:number|null|undefined)=>formatMarketPercentForTick(value??null,quote?.tickSize??null);
+  const orderCount=ordersReady?(orders??[]).filter(o=>o.asset_id===position.asset&&o.side==="SELL").length:null;
+  return <section aria-label={en?"Position details":"仓位详情"} className="ui-position-detail p-4 sm:p-5">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h4 className="text-sm font-bold text-slate-100">{en?"Position detail · APR & SELL":"仓位详情 · APR 与 SELL 工作台"}</h4>
+        <p className="mt-1 text-xs leading-5 text-slate-400">{en?
+          "One expanded card; all prices are estimates and signing still requires separate live review.":
+          "只需展开一次；全部价格仅供参考，下单仍须独立实时审核与签名。"}</p>
       </div>
-
-      {isLoading ? (
-        <div className="mt-3 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-3 text-xs text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-cyan-400" aria-hidden="true" />
-          {isEnglish ? "Reading the live order book…" : "正在读取当前实时盘口…"}
-        </div>
-      ) : quoteState?.status === "error" ? (
-        <div className="mt-3 rounded-lg border border-rose-500/20 bg-rose-500/5 px-3 py-2.5 text-xs text-rose-300">
-          {quoteState.error}
-        </div>
-      ) : quote ? (
-        <>
-          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-slate-700 bg-slate-950/55 px-3 py-3 text-xs text-slate-300">
-            <span>{isEnglish?"Bid":"买一"} <strong className="font-mono text-emerald-300">{formatMarketPercentForTick(quote.bestBid,quote.tickSize)}</strong>
-              <span className="ml-1 text-slate-500">APR {formatPercent(quote.bestBidApr,2)}</span></span>
-            <span>{isEnglish?"Ask":"卖一"} <strong className="font-mono text-rose-300">{formatMarketPercentForTick(quote.bestAsk,quote.tickSize)}</strong>
-              <span className="ml-1 text-slate-500">APR {formatPercent(quote.bestAskApr,2)}</span></span>
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-slate-800 bg-slate-950/45 px-3 py-2 text-xs text-slate-400">
-            <span>{isEnglish ? "Time to settlement" : "距结算"}: <strong className="font-mono text-slate-200">{quote.daysToSettle === null ? "—" : `${quote.daysToSettle.toFixed(1)}d`}</strong></span>
-            <span>{isEnglish ? "Tick" : "最小价位"}: <strong className="font-mono text-slate-300">{formatMarketPercentForTick(quote.tickSize, quote.tickSize)}</strong></span>
-            <span className={quote.orderBookAvailable ? "text-emerald-400" : "text-amber-400"}>
-              {quote.orderBookAvailable
-                ? (isEnglish ? "Live book available" : "已读取实时盘口")
-                : (isEnglish ? "Theoretical price only" : "当前仅显示理论价格")}
-            </span>
-          </div>
-
-          <details className="mt-3 rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
-            <summary className="cursor-pointer text-xs font-semibold text-cyan-200">{isEnglish?"Advanced BUY-side APR and Maker analysis":"高级分析 · 买入侧 APR / Maker 挂价"}</summary>
-          <div className="mt-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
-            <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-              <div className="max-w-xl">
-                <label htmlFor={targetAprInputId} className="text-sm font-bold text-slate-100">
-                  {isEnglish ? "Target APR for this outcome" : "该 Outcome 的目标 APR"}
-                </label>
-                <p id={targetAprHelpId} className="mt-0.5 text-xs leading-5 text-slate-400">
-                  {isEnglish
-                    ? "Saved in this browser for this token only. It is separate from the global Alert APR."
-                    : "仅针对当前 token 保存在此浏览器中，与全局 Alert APR 预警阈值相互独立。"}
-                </p>
-              </div>
-              <div className="relative w-full max-w-44 shrink-0">
-                <input
-                  id={targetAprInputId}
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  inputMode="decimal"
-                  value={targetAprInput}
-                  onChange={(event) => onTargetAprChange(event.target.value)}
-                  aria-describedby={targetAprHelpId}
-                  aria-invalid={hasInvalidTargetApr}
-                  placeholder="12.0"
-                  className="h-10 w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 pr-9 font-mono text-base font-bold text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20"
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500">%</span>
-              </div>
-            </div>
-
-            {hasInvalidTargetApr ? (
-              <p className="mt-2 text-xs font-semibold text-rose-300" role="alert">
-                {isEnglish ? "Enter a non-negative APR." : "请输入不小于 0 的 APR。"}
-              </p>
-            ) : targetAprPlan ? (
-              <details className="mt-3 rounded-lg border border-slate-700/60 bg-slate-950/40 px-3 py-2">
-                <summary className="cursor-pointer text-xs font-semibold text-slate-300">{isEnglish ? "Show buy-side APR analysis" : "查看买入侧 APR 分析"}</summary>
-                <TargetAprPlanPanel plan={targetAprPlan} tickSize={quote.tickSize} language={language} />
-              </details>
-            ) : (
-              <p className="mt-2 rounded-lg border border-dashed border-slate-700 px-3 py-2 text-xs text-slate-400">
-                {isEnglish
-                  ? "Set a Target APR to calculate the target probability and maker bid."
-                  : "输入 Target APR 后，将计算目标概率与 Maker 建议挂价。"}
-              </p>
-            )}
-          </div>
-
-
-          </details>
-
-          {quote.note && (
-            <p className="mt-1.5 text-[11px] leading-5 text-amber-300/80">{quote.note}</p>
-          )}
-          <p className="mt-1.5 text-[11px] leading-5 text-slate-500">
-            {isEnglish
-              ? "APR excludes fees and is realized only if the outcome settles at $1."
-              : "APR 未计手续费，且仅在该结果最终结算为 $1 时成立。"}
-          </p>
-        </>
-      ) : (
-        <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-3 text-xs text-slate-500">
-          {isEnglish ? "Preparing quote…" : "正在准备报价…"}
-        </div>
-      )}
+      <button type="button" onClick={onRefresh} disabled={loading} className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-wait">
+        <RefreshCw className={"h-3.5 w-3.5 "+(loading?"animate-spin motion-reduce:animate-none":"")} aria-hidden="true"/>
+        {en?"Refresh book":"刷新盘口"}
+      </button>
+    </header>
+    <div role="group" aria-label={en?"Position detail view":"仓位详情视图"} className="ui-segmented mt-4">
+      <button type="button" aria-pressed={view==="overview"} onClick={()=>setView("overview")} className="px-3 py-1.5 text-xs">
+        {en?"Hold & SELL":"持有与 SELL"}
+      </button>
+      <button type="button" aria-pressed={view==="buy"} onClick={()=>setView("buy")} className="px-3 py-1.5 text-xs">
+        {en?"BUY maker analysis":"BUY 侧分析"}
+      </button>
     </div>
-  );
+
+    {view==="overview"?<>
+      <div className="ui-detail-metrics mt-4 grid grid-cols-2 lg:grid-cols-4">
+        <div className="ui-detail-metric px-3 py-3">
+          <p className="text-[11px] text-slate-400">{en?"Combined hold APR":"综合持有 APR"}</p>
+          <p className={"mt-1 ui-number text-xl font-bold "+(low?"text-amber-300":"text-emerald-300")}>{formatPercent(position.holdApr,2)}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{en?"Watch threshold":"警报阈值"} {globalAprThreshold}%</p>
+        </div>
+        <div className="ui-detail-metric px-3 py-3">
+          <p className="text-[11px] text-slate-400">Mark APR</p>
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">{formatPercent(position.markApr,2)}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{en?"Excludes rewards":"不含持有奖励"}</p>
+        </div>
+        <div className="ui-detail-metric px-3 py-3">
+          <p className="text-[11px] text-slate-400">{en?"Holding reward APR":"持有奖励 APR"}</p>
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">{position.holdingRewardEligible===true&&position.holdingRewardApr>0?
+            formatPercent(position.holdingRewardApr,2):position.holdingRewardEligible===false?"0.00%":"—"}</p>
+          <p className="mt-1 text-[11px] text-slate-500">{position.holdingRewardEligible===true?
+            (en?"Eligible · subject to change":"当前符合资格 · 奖励可变"):position.holdingRewardEligible===false?
+            (en?"Not eligible":"不符合资格"):(en?"Eligibility unverified":"奖励资格待核实")}</p>
+        </div>
+        <div className="ui-detail-metric px-3 py-3">
+          <p className="text-[11px] text-slate-400">{en?"Time to settlement":"距预计结算"}</p>
+          <p className="mt-1 ui-number text-xl font-bold text-slate-100">
+            {Number.isFinite(position.daysToSettle)?Math.max(0,position.daysToSettle).toFixed(1)+"d":"—"}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">{position.endDate??(en?"Date unverified":"日期待核实")}</p>
+        </div>
+      </div>
+      <p role="status" className={"mt-3 rounded-xl border px-3 py-2.5 text-xs leading-5 "+(low?
+        "border-amber-500/30 bg-amber-950/20 text-amber-200":decision==="continue_holding"?
+        "border-emerald-500/20 bg-emerald-950/10 text-emerald-200":
+        "border-slate-700/40 bg-slate-900/40 text-slate-400")}>
+        {decision==="consider_exit"?(en?"Combined hold APR is below the watch threshold: consider an exit, but no order is triggered.":
+          "综合持有 APR 已达到或低于阈值：建议评估是否退出，不会自动挂单。"):
+         decision==="continue_holding"?(en?"Combined hold APR is above your watch threshold.":"综合 APR 高于警报阈值，暂未触发退出评估。"):
+         (en?"Combined APR unavailable; no exit suggestion.":"综合 APR 暂不可用，不作退出判断。")}
+      </p>
+      <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="ui-inset p-4">
+          <h5 className="text-xs font-bold text-slate-100">{en?"Live order book":"实时盘口"}</h5>
+          {quote?<div className="mt-3 grid grid-cols-2 gap-3">
+            <div><p className="text-[11px] text-slate-500">{en?"Best bid":"买一"}</p>
+              <p className="mt-1 ui-number text-lg font-bold text-emerald-300">{price(quote.bestBid)}</p>
+              <p className="text-[11px] text-slate-400">APR {formatPercent(quote.bestBidApr,2)}</p></div>
+            <div><p className="text-[11px] text-slate-500">{en?"Best ask":"卖一"}</p>
+              <p className="mt-1 ui-number text-lg font-bold text-rose-300">{price(quote.bestAsk)}</p>
+              <p className="text-[11px] text-slate-400">APR {formatPercent(quote.bestAskApr,2)}</p></div>
+          </div>:<p className="mt-3 text-xs text-slate-400">{loading?(en?"Loading order book…":"正在读取盘口…"):
+            quoteState?.status==="error"?quoteState.error:(en?"Waiting for quote":"等待盘口报价")}</p>}
+          <p className="mt-3 text-[11px] text-slate-500">
+            {en?"Tick":"最小价位"} {quote?.tickSize??"—"} · {quote?.orderBookAvailable?(en?"Live book":"实时盘口"):(en?"Unverified":"盘口未核实")}
+          </p>
+          {quote?.note&&<p className="mt-2 text-[11px] text-amber-300">{quote.note}</p>}
+        </div>
+        <div className="ui-inset space-y-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="text-xs font-bold text-slate-100">{en?"SELL planning · DRY RUN":"SELL 规划 · 模拟"}</h5>
+            <span className="ui-pill ui-pill-accent">{en?"Mark basis":"Mark 定价"}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor={"detail-sell-"+position.asset} className="text-xs text-slate-300">{en?"Target Mark APR":"目标 Mark APR"}</label>
+            <input id={"detail-sell-"+position.asset} type="number" min="0.1" max="10000" step="0.1" inputMode="decimal"
+              aria-label={en?"SELL target Mark APR":"SELL 目标 Mark APR"} value={sellTargetAprInput}
+              onChange={e=>onSellTargetAprChange(e.target.value)}
+              className={"ui-input w-24 px-2 py-1.5 ui-number text-sm "+(sell.validApr?"":"border-amber-400")}/>
+            <span className="text-xs text-slate-400">%</span>
+            {sellTargetCustom?<button type="button" onClick={onSellTargetReset} className="text-[11px] text-cyan-300 underline underline-offset-2">
+              {en?"Reset to global":"恢复全局"} {globalAprThreshold}%</button>:
+              <span className="text-[11px] text-slate-500">{en?"Following global":"跟随全局"} {globalAprThreshold}%</span>}
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div><p className="text-[11px] text-slate-500">{en?"Indicative SELL limit":"SELL 参考限价"}</p>
+              <p className="mt-1 ui-number text-2xl font-bold text-cyan-200">{price(plan?.proposedLimitPrice)}</p></div>
+            <p className="text-right text-[11px] text-slate-400">{en?"APR at limit":"限价 Mark APR"}{" "}
+              {plan?.priceAtLimitAprPercent===null||plan?.priceAtLimitAprPercent===undefined?"—":plan.priceAtLimitAprPercent.toFixed(2)+"%"}</p>
+          </div>
+          {plan?.status==="would_cross"&&<p className="text-[11px] text-amber-300">
+            {en?"Proposed price may cross the bid; Post-Only recheck required.":"建议价可能吃单；实际审核将复核 Post-Only。"}
+          </p>}
+          <p className="text-[11px] text-slate-500">
+            {en?"Held":"持有"} {position.size.toLocaleString(undefined,{maximumFractionDigits:6})}
+            {" · "}{en?"Open SELL":"已有 SELL"} {sell.openSell===null?"—":sell.openSell.toLocaleString(undefined,{maximumFractionDigits:6})}
+            {" · "}{en?"Proposed":"拟卖"} {sell.normalized===null?"—":sell.normalized.toLocaleString(undefined,{maximumFractionDigits:2})}
+          </p>
+          {orderCount!==null&&orderCount>0&&<button type="button" onClick={onOpenOrders}
+            className="text-[11px] text-amber-300 underline underline-offset-2">
+            {en?"View "+orderCount+" open SELL orders":"查看 "+orderCount+" 笔已有 SELL 挂单"}</button>}
+          <p className="text-[11px] leading-5 text-slate-500">{en?
+            "SELL limit is priced using Mark APR only; holding rewards are not guaranteed proceeds.":
+            "SELL 限价只按 Mark APR 计算；奖励仅供持有决策参考，不保证未来收入。"}</p>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-xl text-[11px] leading-5 text-slate-500">{en?
+          "Prices and shares are simulations. A fresh CLOB, Safe and order review is always required.":
+          "以上均为模拟值。真实卖单仍须重新检查盘口、Safe、可卖份额和订单条件。"}</p>
+        <button type="button" onClick={onPlanSell} className="ui-button-trade-outline px-4 py-2 text-xs">
+          {en?"Open SELL planning →":"进入 SELL 规划 →"}</button>
+      </div>
+    </>:<div className="ui-inset mt-4 p-4">
+      <h5 className="text-sm font-semibold text-slate-100">{en?"Advanced BUY maker analysis · read only":"BUY 侧 Maker 高级分析 · 只读"}</h5>
+      <p className="mt-1 text-xs leading-5 text-slate-400">{en?
+        "BUY target APR is independent from SELL pricing; editing it never changes pending or LIVE SELL orders.":
+        "BUY 目标 APR 独立保存；调整不会修改 SELL 价格、审核单或已有挂单。"}</p>
+      <div className="mt-3 flex items-center gap-2">
+        <label htmlFor={"buy-target-"+position.asset} className="text-xs text-slate-300">{en?"BUY target APR":"BUY 目标 APR"}</label>
+        <input id={"buy-target-"+position.asset} type="number" min="0" max="10000" step="0.1" inputMode="decimal"
+          aria-label={en?"Independent BUY target APR":"独立 BUY 目标 APR"} value={buyTargetAprInput}
+          onChange={e=>onBuyTargetAprChange(e.target.value)} className="ui-input w-24 px-2 py-2 ui-number text-sm"/>
+        <span className="text-xs text-slate-400">%</span>
+      </div>
+      {quote&&buyPlan?<TargetAprPlanPanel plan={buyPlan} tickSize={quote.tickSize} language={language}/>:
+        <p className="mt-3 text-xs text-slate-400">{buyApr===null?(en?"Enter a valid BUY APR.":"请输入有效的 BUY APR。"):
+          (en?"Awaiting verified quote / settlement date.":"盘口或结算日期尚未核实。")}</p>}
+      <p className="mt-3 text-[11px] leading-5 text-slate-500">{en?
+        "No BUY orders are sent; returns assume resolution at $1 and exclude fees.":
+        "不会提交 BUY 订单。理论收益假设该 Outcome 以 $1 结算，且未计手续费。"}</p>
+    </div>}
+  </section>;
 }
 
 function TargetAprPlanPanel({
@@ -1642,8 +1774,8 @@ function TargetAprMetric({
 }) {
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/55 px-3 py-2.5">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="mt-1 font-mono text-lg font-black text-cyan-300">{value}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="mt-1 ui-number text-lg font-semibold text-cyan-300">{value}</div>
       {supportingValue ? <div className="mt-1 text-xs text-slate-400">{supportingValue}</div> : null}
     </div>
   );
@@ -1684,10 +1816,14 @@ function HistoryMetric({
   label,
   value,
   icon,
+  tooltip,
+  note,
 }: {
   label: string;
   value: string;
   icon: React.ReactNode;
+  tooltip?: string;
+  note?: string;
 }) {
   const [mainValue, annualizedValue] = value.split("\n");
   const isNegative = mainValue.startsWith("-");
@@ -1697,20 +1833,20 @@ function HistoryMetric({
     mainValue === "等待查询" ||
     mainValue === "No data yet";
   return (
-    <div className="ui-stat-card min-h-24 px-4 py-3.5">
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
+    <div className="ui-history-metric" title={tooltip}>
+      <div className="ui-metric-label flex items-center justify-between gap-2">
         {label}
         {icon}
       </div>
       <div
-        className={`mt-3 font-mono text-lg font-semibold tabular-nums ${
+        className={`ui-number ui-history-value mt-1.5 ${
           isPending ? "text-slate-500" : isNegative ? "text-rose-400" : "text-emerald-400"
         }`}
       >
         <span className="block">{mainValue}</span>
-        {annualizedValue && (
-          <span className="mt-1 block text-sm font-semibold text-slate-400">
-            {annualizedValue}
+        {(annualizedValue || note) && (
+          <span className="mt-1 block text-xs font-medium text-slate-400">
+            {annualizedValue || note}
           </span>
         )}
       </div>
@@ -1720,90 +1856,30 @@ function HistoryMetric({
 
 // Summary Card sub-component for metrics overview
 // 看板统计卡片子组件
-function SummaryCard({
-  label,
-  value,
-  icon,
-  glowColor,
-  tooltip,
-}: {
-  label: string;
-  value: string | number;
-  icon?: React.ReactNode;
-  glowColor: "cyan" | "green" | "purple" | "red";
-  tooltip?: string;
+function SummaryCard({label, value, icon, tooltip, primary = false}: {
+  label: string; value: string | number; icon?: React.ReactNode; tooltip?: string; primary?: boolean;
 }) {
-  const accents = {
-    cyan: "hover:border-cyan-500/35",
-    green: "hover:border-emerald-500/35",
-    purple: "hover:border-indigo-500/35",
-    red: "hover:border-fuchsia-500/35",
-  };
-
   return (
-    <div
-      className={`ui-stat-card group/card flex min-h-[123px] min-w-0 flex-col justify-between p-4 sm:p-5 ${accents[glowColor]}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium leading-5 text-slate-400">{label}</span>
-        {icon && <div className="ui-stat-icon shrink-0">{icon}</div>}
+    <div className="ui-stat-card ui-kpi-cell" data-primary={primary}>
+      <div className="ui-metric-label ui-kpi-label flex min-w-0 items-center gap-1.5">
+        {icon && <span className="ui-kpi-icon shrink-0">{icon}</span>}
+        <span className="min-w-0 flex-1">{label}</span>
+        {tooltip && <details className="ui-kpi-info shrink-0"
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false;
+          }}
+          onKeyDown={event => {
+            if (event.key === "Escape" && event.currentTarget.open) {
+              event.preventDefault();
+              event.currentTarget.open = false;
+            }
+          }}>
+          <summary aria-label={`${label}: ${tooltip}`} className="ui-icon-button" title={label}><Info aria-hidden="true" className="h-3.5 w-3.5" /></summary>
+          <p className="ui-kpi-tooltip">{tooltip}</p>
+        </details>}
       </div>
-      <div className="mt-3 flex min-w-0 items-end">
-        <AutoFitValue value={value} />
-      </div>
-      {tooltip && (
-        <details className="group/tip mt-1 text-right">
-          <summary
-            aria-label={`More about ${label}`}
-            className="ml-auto inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 [&::-webkit-details-marker]:hidden"
-          >
-            <Info aria-hidden="true" className="h-4 w-4" />
-          </summary>
-          <p className="mt-1 rounded-lg border border-slate-700 bg-slate-950/70 p-2.5 text-left text-xs leading-5 text-slate-300">
-            {tooltip}
-          </p>
-        </details>
-      )}
+      <div className="ui-kpi-value-row mt-2 min-w-0"><span className="ui-number ui-kpi-value">{value}</span></div>
     </div>
   );
 }
 
-function AutoFitValue({ value }: { value: string | number }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const valueRef = useRef<HTMLSpanElement>(null);
-  const [fontSize, setFontSize] = useState(24);
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    const valueElement = valueRef.current;
-    if (!container || !valueElement) return;
-
-    const fitValue = () => {
-      valueElement.style.fontSize = "24px";
-      setFontSize(24);
-      const availableWidth = container.clientWidth;
-      const contentWidth = valueElement.scrollWidth;
-      if (!availableWidth || contentWidth <= availableWidth) return;
-      const nextFontSize = Math.max(10, Math.floor((24 * availableWidth) / contentWidth));
-      valueElement.style.fontSize = `${nextFontSize}px`;
-      setFontSize(nextFontSize);
-    };
-
-    fitValue();
-    const observer = new ResizeObserver(fitValue);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [value]);
-
-  return (
-    <div ref={containerRef} className="min-w-0 flex-1 overflow-hidden">
-      <span
-        ref={valueRef}
-        style={{ fontSize }}
-        className="block w-max max-w-full whitespace-nowrap font-mono font-bold leading-tight tracking-tight tabular-nums text-slate-50"
-      >
-        {value}
-      </span>
-    </div>
-  );
-}

@@ -17,11 +17,12 @@ const row = {
 };
 let requests: URL[] = [];
 let pages: unknown[] = [];
+let rpcBalanceResponse: unknown = { result: "0xf4240" };
 const server = createServer((req, res) => {
   const url = new URL(req.url!, "http://localhost");
   res.setHeader("content-type", "application/json");
   if (req.method === "POST") {
-    res.end(JSON.stringify({ result: "0xf4240" }));
+    res.end(JSON.stringify(rpcBalanceResponse));
     return;
   }
   requests.push(url);
@@ -104,11 +105,44 @@ test("the reported route returns 200 on v2 even when Gamma is unavailable", asyn
     const body = await response.json();
     assert.equal(body.positions.length, 1);
     assert.equal(body.summary.availableBalance, 1);
+    assert.equal(body.summary.totalBalance, 10);
+    assert.equal(body.summary.balanceStatus, "ok");
     assert.equal(body.positions[0].holdingRewardEligible, null);
     assert.equal(body.positions[0].holdingRewardApr, 0);
     assert.equal(body.positions[0].holdApr, body.positions[0].markApr);
     assert.equal(body.positions[0].cashPnl, 1);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("cash RPC failure is unknown rather than zero, without losing position metrics", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("Gamma unavailable"); };
+  try {
+    for (const failure of [{error:{code:-32000,message:"RPC unavailable"}},{result:"0x"},{result:null}]) {
+      pages = [setup([row])];
+      rpcBalanceResponse = failure;
+      const response = await GET(new NextRequest("http://localhost/api/positions?address=" + address));
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.summary.availableBalance, null);
+      assert.equal(body.summary.totalBalance, null);
+      assert.equal(body.summary.balanceStatus, "unavailable");
+      assert.equal(body.summary.totalValue, 9);
+      assert.ok(Number.isFinite(body.summary.avgHoldApr));
+      assert.equal(body.positions.length, 1);
+    }
+    pages = [setup([row])];
+    rpcBalanceResponse = {result:"0x0"};
+    const response = await GET(new NextRequest("http://localhost/api/positions?address=" + address));
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.summary.availableBalance, 0);
+    assert.equal(body.summary.totalBalance, 9);
+    assert.equal(body.summary.balanceStatus, "ok");
+  } finally {
+    globalThis.fetch = originalFetch;
+    rpcBalanceResponse = {result:"0xf4240"};
   }
 });

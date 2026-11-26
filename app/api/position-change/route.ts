@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { readDailyPositionHistoryFromRawUrl } from "@/lib/github-history-store";
+import { resolveHistorySource } from "@/lib/history-source";
 import { previousShanghaiCalendarDay } from "@/lib/position-change";
 import { selectPositionBaseline } from "@/lib/position-baseline";
 import { readDailyPositionHistoryLocal } from "@/lib/position-history-file";
@@ -20,12 +21,9 @@ export async function GET(request: NextRequest) {
   const expectedDate = previousShanghaiCalendarDay(now);
   const headers = { "Cache-Control": "no-store, max-age=0" };
   try {
-    const repository = process.env.GITHUB_REPOSITORY?.trim();
-    const read = repository
-      ? (date: string) => readDailyPositionHistoryFromRawUrl({
-          repository,
-          branch: process.env.GITHUB_HISTORY_BRANCH?.trim() || "main",
-        }, date)
+    const source = resolveHistorySource();
+    const read = source.kind === "github"
+      ? (date: string) => readDailyPositionHistoryFromRawUrl(source, date)
       : (date: string) => readDailyPositionHistoryLocal(date);
     return NextResponse.json(
       await selectPositionBaseline(address, now, read),

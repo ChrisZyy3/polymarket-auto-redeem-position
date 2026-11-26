@@ -5,7 +5,7 @@ import { Wallet2, Copy, Check, ShieldCheck } from "lucide-react";
 import { useConnect, useConnection, useConnectors, useDisconnect, useSwitchChain } from "wagmi";
 import { polygon } from "wagmi/chains";
 
-export function WalletConnectPanel({ language }: { language: "zh" | "en" }) {
+export function WalletConnectPanel({ language, embedded = false }: { language: "zh" | "en"; embedded?: boolean }) {
   const en = language === "en";
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -15,9 +15,9 @@ export function WalletConnectPanel({ language }: { language: "zh" | "en" }) {
   const { disconnect } = useDisconnect();
   const { mutate: switchChain, isPending: switching, error: switchError } = useSwitchChain();
   const wcEnabled = Boolean(process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim());
-  return <section className="ui-surface mt-4 p-4 sm:p-5" aria-label={en ? "Web3 wallet connection" : "Web3 钱包连接"}>
+  return <section className={embedded?"ui-wallet-embedded":"ui-surface mt-4 p-4 sm:p-5"} aria-label={en ? "Web3 wallet connection" : "Web3 钱包连接"}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100"><Wallet2 className="h-4 w-4 text-cyan-300" aria-hidden="true"/>{en ? "Web3 wallet" : "Web3 钱包"}</h2><p className="mt-1 text-xs text-slate-400">{en ? "Connect to inspect signer and network" : "连接后查看签名地址与网络"}</p></div>
+      <div><h2 className="ui-section-label flex items-center gap-2"><Wallet2 className="h-4 w-4 text-cyan-300" aria-hidden="true"/>{en ? "Web3 wallet" : "Web3 钱包"}</h2>{!embedded&&<p className="mt-1 text-xs text-slate-400">{en ? "Connect to inspect signer and network" : "连接后查看签名地址与网络"}</p>}</div>
       {isConnected ? <button type="button" onClick={() => { disconnect(); setOpen(false); }} className="ui-button-quiet px-4 py-2 text-sm">{en ? "Disconnect" : "断开连接"}</button> : <button type="button" onClick={() => { reset(); setOpen(v => !v); }} aria-expanded={open} aria-controls="wallet-options" className="ui-button-secondary px-4 py-2 text-sm">{open ? (en ? "Close" : "收起") : (en ? "Connect wallet" : "连接钱包")}</button>}
     </div>
     {isConnected && address ? <div className="ui-inset mt-4 space-y-3 px-4 py-3 text-sm text-slate-300" role="status">

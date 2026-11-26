@@ -57,11 +57,14 @@ export async function readPortfolioHistoryFromRawUrl(
 ): Promise<PortfolioHistory> {
   const response = await fetch(rawHistoryUrl(options), {
     next: { revalidate: 300 },
+    signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
     throw new Error(`GitHub raw history read failed (${response.status})`);
   }
-  return (await response.json()) as PortfolioHistory;
+  const history = await response.json() as PortfolioHistory;
+  if (history?.version !== 1 || !Array.isArray(history.snapshots)) throw new Error("Invalid GitHub portfolio history");
+  return history;
 }
 
 export async function appendSnapshotOnGitHub(
@@ -98,7 +101,7 @@ export async function readDailyPositionHistoryFromRawUrl(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid daily history date");
   const branchPath = options.branch.split("/").map(encodeURIComponent).join("/");
   const url = `https://raw.githubusercontent.com/${options.repository}/${branchPath}/data/position-history/${date}.json`;
-  const response = await fetch(url, { next: { revalidate: 300 } });
+  const response = await fetch(url, { next: { revalidate: 300 }, signal: AbortSignal.timeout(10000) });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`GitHub position history read failed (${response.status})`);
   const history = await response.json() as import("./position-change").DailyPositionHistory;

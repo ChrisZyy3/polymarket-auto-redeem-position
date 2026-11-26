@@ -11,7 +11,7 @@ import {
   type QueueRecord
 } from '@/lib/manual-sell-queue';
 import { loadSellReview } from '@/lib/sell-snapshot';
-import { settlementConfirmedForDate, nextAfterVerifiedSell, sellReviewConfigKey, sellQuantityForPercent, sellLimitSummary } from '@/lib/sell-workbench-flow';
+import { nextAfterVerifiedSell, sellReviewConfigKey, sellQuantityForPercent, sellLimitSummary } from '@/lib/sell-workbench-flow';
 import type { EnrichedPosition } from '@/lib/types';
 import { sellSubmitProgress, shouldAutoRecheckSell, sellBlockReasonText, type SellSubmitReceipt, type SellSubmitStage } from '@/lib/sell-submit-feedback';
 
@@ -24,6 +24,7 @@ type Props = {
  onOpenOrders:(asset:string)=>void;
  ordersReady:boolean;
  targetAprInputs:Record<string,string>;
+ defaultTargetAprPercent:number;
  selectedAssets:string[];
  proposedQuantities:Record<string,string>;
  onQuantityChange:(asset:string,value:string)=>void;
@@ -54,14 +55,11 @@ function SellSubmissionBanner({receipt,language,onOpenOrders,onDismiss}:{
  </section>;
 }
 
-export function ManualSellReview({address,funder,credentials,positions,orders,language,onOrdersRefresh,onOpenOrders,ordersReady,targetAprInputs,selectedAssets,proposedQuantities,onQuantityChange,reviewRequest}: Props) {
+export function ManualSellReview({address,funder,credentials,positions,orders,language,onOrdersRefresh,onOpenOrders,ordersReady,targetAprInputs,defaultTargetAprPercent,selectedAssets,proposedQuantities,onQuantityChange,reviewRequest}: Props) {
   const en = language === 'en';
   const {data:wallet} = useWalletClient();
   const publicClient = usePublicClient({chainId:137});
   const selected=selectedAssets;
-  const [coverage,setCoverage] = useState(false);
-  // Store the exact date confirmed for each market. If the date changes, it must be confirmed again.
-  const [settlementDates,setSettlementDates] = useState<Record<string,string>>({});
   const [active,setActive] = useState<string|null>(null);
   const [review,setReview] = useState<Snapshot|null>(null);
   const [busy,setBusy] = useState(false);
@@ -83,9 +81,11 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
   const pendingKey = pendingAttemptKey(address,funder);
   const tradable=positions.filter(p=>!p.redeemable&&p.size>0);
   const activePosition=tradable.find(p=>p.asset===active);
-  const activeApr=active?targetAprInputs[active]??'12':'12';
+  const activeApr=active?targetAprInputs[active]??String(defaultTargetAprPercent):String(defaultTargetAprPercent);
   const activeQuantity=activePosition ? (proposedQuantities[activePosition.asset] ?? String(indicativeUnreservedShares(activePosition.size,activePosition.asset,orders) ?? '')) : '';
-  const activeSettled=!!activePosition && settlementConfirmedForDate(settlementDates[activePosition.asset],activePosition.endDate);
+  const reviewChecksCurrent=!!review && !!activePosition && review.position.asset===activePosition.asset && review.position.endDate===activePosition.endDate;
+  const activeSettled=reviewChecksCurrent && review.checks.settlementDateVerified;
+  const coverage=reviewChecksCurrent && review.checks.ordersCoverageVerified;
 
   useEffect(()=>{
     try {
@@ -134,11 +134,10 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
   },[active]);
 
   function positionFor(id:string){return tradable.find(p=>p.asset===id);}
-  function isSettled(id:string){const p=positionFor(id);return !!p&&settlementConfirmedForDate(settlementDates[id],p.endDate);}
   function draftFor(id:string){
     const p=positionFor(id);
     return {
-      apr: targetAprInputs[id]??'12',
+      apr: targetAprInputs[id]??String(defaultTargetAprPercent),
       quantity: proposedQuantities[id] ?? String(p ? indicativeUnreservedShares(p.size,id,orders)??'' : '')
     };
   }
@@ -175,16 +174,15 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
     if(!/^0x[0-9a-f]{40}$/i.test(token)||!/^0x[0-9a-f]{40}$/i.test(operator)||!/^0x[0-9a-f]{40}$/i.test(account))throw Error('invalid_address');
     return publicClient.readContract({address:token as Address,abi:erc1155ApprovalAbi,functionName:'isApprovedForAll',args:[account as Address,operator as Address]});
   }
-  function requestFor(id:string,apr:string,quantity:string,confirmedCoverage=coverage,confirmedSettlement=isSettled(id)){
+  function requestFor(id:string,apr:string,quantity:string){
     return {credentials,signer:address,funder,asset:id,apr:Number(apr),quantity:Number(quantity),
-      coverageConfirmed:confirmedCoverage,settlementConfirmed:confirmedSettlement,
       readOnchainApproval:wallet?readOnchainApproval:undefined,readOnchainBalance:wallet?readOnchainBalance:undefined};
   }
 
   function configKey(id:string){
     const pos=positionFor(id),v=draftFor(id);
-    return sellReviewConfigKey({asset:id,apr:v.apr,quantity:v.quantity,coverage,
-      settlementConfirmed:isSettled(id),endDate:pos?.endDate});
+    return sellReviewConfigKey({asset:id,apr:v.apr,quantity:v.quantity,coverage:true,
+      settlementConfirmed:true,endDate:pos?.endDate});
   }
   async function prepareFor(id:string){
     if(lock.current||!positionFor(id)||!ordersReady||uncertain||pending)return;
@@ -211,7 +209,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
     }
   }
 
-  // Confirmations are deliberate user actions, but the fresh read starts automatically afterward.
+  // Preflight is automatic and read-only; changes to SELL intent require a new snapshot.
   useEffect(()=>{
     if(!active)return;
     const key=configKey(active);
@@ -221,11 +219,11 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
     // must never start an implicit second order review (invalid_quantity).
     void prepareFor(active);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[active,review,coverage,settlementDates,targetAprInputs,proposedQuantities,busy,ordersReady,pending,uncertain,activePosition?.endDate]);
+  },[active,review,targetAprInputs,defaultTargetAprPercent,proposedQuantities,busy,ordersReady,pending,uncertain,activePosition?.endDate]);
 
   async function execute(){
     if(lock.current||!active||!review||review.position.asset!==active||review.result.status!=='review'
-      ||!wallet||!ordersReady||!coverage||!isSettled(active)||pending||uncertain||reviewSignature!==configKey(active)
+      ||!wallet||!ordersReady||!coverage||!activeSettled||pending||uncertain||reviewSignature!==configKey(active)
       ||review.checks.marketStatus!=='accepting'||!review.checks.authorizationVerified||review.checks.tokenBalanceStatus!=='verified'||!review.checks.operator||Date.now()-review.asOf>60000)return;
     const id=active,config=draftFor(id);
     lock.current=true;const g=generation.current;setBusy(true);setMessage('');setSubmitStage('precheck');
@@ -237,6 +235,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
       const request=()=>requestFor(id,config.apr,config.quantity);
       const fresh=await loadSellReview(request());
       if(g!==generation.current||fresh.result.status!=='review'||!sameSellIntent(fresh.result,review.result)
+        ||!fresh.checks.ordersCoverageVerified||!fresh.checks.settlementDateVerified
         ||fresh.position.endDate!==review.position.endDate||fresh.checks.marketStatus!=='accepting'
         ||!fresh.checks.authorizationVerified||fresh.checks.tokenBalanceStatus!=='verified'||fresh.checks.operator!==review.checks.operator||configKey(id)!==reviewSignature)throw Error('review_changed');
       setSubmitStage('wallet');
@@ -247,6 +246,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
       setSubmitStage('postcheck');
       const final=await loadSellReview(request());
       if(g!==generation.current||final.result.status!=='review'||!sameSellIntent(final.result,review.result)
+        ||!final.checks.ordersCoverageVerified||!final.checks.settlementDateVerified
         ||final.position.endDate!==review.position.endDate||final.checks.marketStatus!=='accepting'
         ||!final.checks.authorizationVerified||final.checks.tokenBalanceStatus!=='verified'||final.checks.operator!==review.checks.operator||configKey(id)!==reviewSignature
         ||Date.now()-review.asOf>60000)throw Error('review_changed');
@@ -339,7 +339,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
 
   const previewReady=!!review && review.result.status==='review' && !!active && review.position.asset===active && reviewSignature===configKey(active);
   const signReady=previewReady&&!busy&&!pending&&!uncertain&&ordersReady&&!!wallet&&coverage&&!!active
-    &&isSettled(active)&&review.checks.marketStatus==='accepting'
+    &&activeSettled&&review.checks.marketStatus==='accepting'
     &&review.checks.authorizationVerified&&review.checks.tokenBalanceStatus==='verified'&&!!review.checks.operator&&clock-review.asOf<60000;
   const summary=review?.result.status==='review'&&activePosition
     ?sellLimitSummary(review.result.price,review.result.quantity,activePosition.avgPrice,activePosition.endDate):null;
@@ -360,14 +360,14 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
       onOpenOrders={()=>onOpenOrders(lastSubmission.asset)} onDismiss={()=>setLastSubmission(null)}/></div>}
     {message&&!active&&<p role="status" className="mx-4 my-3 break-all text-xs text-amber-200 sm:mx-6">{message}</p>}
 
-    {active&&activePosition&&<div className="fixed inset-0 z-[90] flex items-end justify-end bg-slate-950/70 backdrop-blur-sm lg:items-stretch"
+    {active&&activePosition&&<div className="fixed inset-0 z-[90] flex items-end justify-end ui-backdrop lg:items-stretch"
       onMouseDown={event=>{if(event.target===event.currentTarget&&!lock.current)leaveReview();}}>
       <aside ref={dialogRef} role="dialog" aria-modal="true" aria-label={en?'SELL order review':'SELL 卖单审核'}
-        className="ui-dialog flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border lg:h-full lg:max-h-none lg:w-[560px] lg:rounded-l-2xl lg:rounded-tr-none">
-        <header className="ui-dialog-header flex shrink-0 items-start justify-between gap-3 border-b border-slate-700/30 px-5 py-5">
+        className="ui-dialog ui-order-ticket flex max-h-[94dvh] w-full flex-col overflow-hidden lg:h-full lg:max-h-none lg:w-[520px]">
+        <header className="ui-dialog-header ui-ticket-header flex shrink-0 items-start justify-between gap-3">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-indigo-300">SELL · GTD 7D · POST-ONLY</p>
-            <h4 className="mt-1 text-lg font-semibold text-slate-100">{en?'Review order':'审核卖单'}
+            <p className="ui-ticket-eyebrow">SELL · GTD 7D · POST-ONLY</p>
+            <h4 className="ui-section-title mt-1">{en?'Review order':'审核卖单'}
               {batchMode&&batchIds.current?.includes(active)&&<span className="ml-2 text-xs font-normal text-slate-400">
                 {batchIds.current.indexOf(active)+1} / {batchIds.current.length}</span>}
             </h4>
@@ -377,18 +377,18 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
             aria-label={en?'Close review':'关闭审核'}>✕</button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <div className="ui-ticket-body min-h-0 flex-1 overflow-y-auto">
           <div>
-            <p className="font-semibold leading-6 text-slate-100">{activePosition.title} <span className="text-indigo-300">· {activePosition.outcome}</span></p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Target APR':'目标剩余 APR'}</p>
-                <p className="mt-1 text-xl font-semibold text-slate-100">{activeApr}%</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Proposed shares':'拟卖份额'}</p>
-                <p className="mt-1 text-xl font-semibold text-slate-100">{review?.result.status==='review'?showShares(review.result.quantity):showShares(Number(activeQuantity))}</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'SELL limit':'建议 SELL 限价'}</p>
-                <p className="mt-1 text-xl font-semibold text-cyan-300">{review?.result.status==='review'?review.result.price:'—'}</p></div>
-              <div className="ui-inset p-3"><p className="text-xs text-slate-400">{en?'Open SELL shares':'已有 SELL'}</p>
-                <p className="mt-1 text-xl font-semibold text-amber-200">{showShares(observedSellShares(orders,active))}</p></div>
+            <p className="ui-ticket-market font-medium text-slate-100">{activePosition.title} <span className="text-indigo-300">· {activePosition.outcome}</span></p>
+            <div className="ui-ticket-grid mt-3 grid grid-cols-2">
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Target APR':'目标剩余 APR'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-slate-100">{activeApr}%</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Proposed shares':'拟卖份额'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-slate-100">{review?.result.status==='review'?showShares(review.result.quantity):showShares(Number(activeQuantity))}</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'SELL limit':'建议 SELL 限价'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-cyan-300">{review?.result.status==='review'?review.result.price:'—'}</p></div>
+              <div className="ui-ticket-metric"><p className="ui-metric-label">{en?'Open SELL shares':'已有 SELL'}</p>
+                <p className="ui-number mt-1 text-xl font-semibold text-amber-200">{showShares(observedSellShares(orders,active))}</p></div>
             </div>
             {review?.result.status==='review'&&review.result.quantity!==Number(activeQuantity)&&
               <p role="status" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs leading-5 text-amber-200">
@@ -402,11 +402,15 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
                 onClick={()=>updateDraft(active,{quantity:sellQuantityForPercent(indicativeUnreservedShares(activePosition.size,active,orders),percent)})}
                 className="ui-button-quiet px-2.5 py-1 text-xs disabled:opacity-40">{percent}%</button>)}</div>
             </div>
-            {summary&&<div className="ui-inset mt-3 space-y-1 p-3 text-xs text-slate-300">
-              <p className="font-semibold text-cyan-200">{en?'APR and proceeds at SELL limit':'SELL 限价收益摘要'}</p>
+            {summary&&<div className="ui-ticket-summary mt-3 space-y-2 text-xs text-slate-300">
+              <p className="ui-section-label">{en?'APR and proceeds at SELL limit':'SELL 限价收益摘要'}</p>
               <p>{en?'Current Mark APR':'当前 Mark APR'}：{activePosition.markApr===null?'—':(activePosition.markApr*100).toFixed(2)+'%'} · {en?'Target':'目标'}：{activeApr}%</p>
               <p>{en?'APR at limit':'限价实际 APR'}：{summary.limitAprPercent===null?'—':summary.limitAprPercent.toFixed(2)+'%'}</p>
-              <p>{en?'Gross proceeds':'限价卖出总额'}：{summary.grossProceeds===null?'—':'$'+summary.grossProceeds.toFixed(4)}</p>
+              <div className="ui-ticket-proceeds-block">
+                <p className="ui-metric-label">{en?'Estimated gross proceeds':'预计卖出回款'}</p>
+                <p className="ui-number ui-ticket-proceeds">{summary.grossProceeds===null?'—':'$'+summary.grossProceeds.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})}</p>
+                <p className="text-slate-400">{en?'If fully filled at the limit; before fees.':'按限价全部成交估算，未扣费用。'}</p>
+              </div>
               <p>{en?'P/L before fees':'对比成本收益（未扣费用）'}：{summary.profitVsAvgCost===null?'—':'$'+summary.profitVsAvgCost.toFixed(4)}</p>
             </div>}
             <details className="ui-inset mt-3 p-3 text-xs text-slate-300">
@@ -416,21 +420,24 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               </p>)}
             </details>
           </div>
-          <div className="ui-inset p-4 text-xs">
-            <p className="font-semibold text-slate-100">{en?'Account and settlement confirmations':'账户与结算日期确认'}</p>
-            <label className="mt-2 flex cursor-pointer items-start gap-2 text-slate-300">
-              <input type="checkbox" checked={coverage} disabled={busy} onChange={e=>setCoverage(e.target.checked)} className="mt-0.5 accent-cyan-400"/>
-              <span>{en?'I matched all open orders on Polymarket for this Safe.':'已对照官网核对本 Safe 全部未成交挂单。'}</span>
-            </label>
-            <label className="mt-2 flex cursor-pointer items-start gap-2 text-slate-300">
-              <input type="checkbox" checked={activeSettled} disabled={busy||!activePosition.endDate}
-                onChange={e=>setSettlementDates(old=>({...old,[active]:e.target.checked?(activePosition.endDate??''):''}))}
-                className="mt-0.5 accent-cyan-400"/>
-              <span>{en?'I checked this market settlement estimate: ':'已确认本市场的预计结算日：'}{activePosition.endDate||'—'}.
-                {en?' Changes may affect APR pricing.':' 结算变化可能影响 APR。'}</span>
-            </label>
-            <p className="mt-2 text-slate-500">{en?'Confirmation immediately triggers a fresh non-trading precheck.':'确认选项变化后会自动重新执行只读预检查。'}</p>
-          </div>
+          <section className="ui-verification p-3.5 text-xs" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-slate-100">{en?'Automatic safety verification':'自动安全核验 · 无需勾选'}</p>
+              {busy?<span className="ui-pill">{en?'Checking…':'核验中…'}</span>
+                :coverage&&activeSettled&&review&&clock-review.asOf<60000?<span className="ui-pill ui-pill-success">{en?'Verified':'已核验'}</span>
+                :<span className="ui-pill ui-pill-warn">{en?'Needs review':'待核验'}</span>}
+            </div>
+            {coverage&&activeSettled?
+              <p className="mt-2 leading-5 text-slate-400">{en?'All Safe LIVE orders: ':'全部 LIVE 挂单：'}{review?.checks.ordersCount??0}
+                {en?' · Estimated settlement: ':' 笔 · 预计结算：'}{activePosition.endDate||'—'}</p>
+              :<div className="mt-2 space-y-1 leading-5 text-slate-400">
+                <p>{en?'Orders: ':'挂单：'}{coverage?(en?'Verified':'已核验'):(en?'Awaiting full CLOB read':'等待完整 CLOB 核验')}</p>
+                <p>{en?'Estimated settlement: ':'预计结算：'}{activePosition.endDate||'—'}
+                  {activeSettled?'':(en?' · Missing or mismatched market date':' · 日期缺失或不一致')}</p>
+                {review?.checks.marketEndDate&&!activeSettled&&<p>{en?'CLOB market date: ':'CLOB 市场日期：'}{review.checks.marketEndDate}</p>}
+              </div>}
+            <p className="mt-2 leading-5 text-slate-500">{en?'Dates are estimates. All conditions are rechecked before and after wallet signature.':'日期为估计值。钱包签名前后自动复核，无需手动确认。'}</p>
+          </section>
 
 
           {review&&<div className="space-y-3">
@@ -439,8 +446,9 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               <p className="mt-1 break-words">{review.result.reasons.map(r=>r==='onchain_clob_balance_mismatch'?'CLOB 与链上持仓不一致，禁止交易':r==='onchain_balance_unverified'?'链上持仓无法核实，禁止交易':sellBlockReasonText(r,language)).join(' · ')}</p>
             </div>}
             {review.result.status==='review'&&<p className="text-sm font-semibold text-emerald-300">{en?'Quote calculated; check all safety conditions.':'已生成审核价格，请检查各项下单条件。'}</p>}
-            <div className="ui-inset space-y-2 p-4 text-xs text-slate-300">
-              <h5 className="font-semibold text-slate-100">{en?'Fresh preflight checks':'实时下单前检查'}</h5>
+            <details className="ui-ticket-diagnostics text-xs text-slate-300" open={!signReady}>
+              <summary className="cursor-pointer font-medium text-slate-100">{en?'Fresh preflight checks':'实时下单前检查'} <span className="text-slate-400">{signReady?(en?'· all checks passed':'· 已通过'):''}</span></summary>
+              <div className="mt-3 space-y-2">
               <p>{en?'Market accepting orders':'市场接单状态'}：
                 <span className={review.checks.marketStatus==='accepting'?'text-emerald-300':'text-amber-300'}>
                   {review.checks.marketStatus==='accepting'?(en?'Accepting':'接单中'):(en?'Paused / unknown':'暂停 / 待核实')}</span>
@@ -456,7 +464,8 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
               <p>{en?'Onchain CTF balance':'链上 CTF 持仓'}：{review.checks.tokenBalanceStatus==='verified'?'已与 CLOB 余额核对一致':review.checks.tokenBalanceStatus==='mismatch'?'不一致，禁止交易':'未核实，禁止交易'}</p>
               <p>{en?'Available comparison':'快照差额'}：{showShares(Number(review.comparison.remainder)/1e6)}</p>
               {review.result.status==='review'&&<p>{en?'Expires':'订单到期'}：{new Date(review.result.expirationSec*1000).toLocaleString()}</p>}
-            </div>
+              </div>
+            </details>
           </div>}
 
 
@@ -465,7 +474,7 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
           </p>}
         </div>
 
-        <footer className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-t border-slate-700/35 bg-slate-950/50 px-5 py-4">
+        <footer className="ui-dialog-footer ui-ticket-footer max-h-[50dvh] shrink-0 space-y-2 overflow-y-auto">
           {busy&&<div role="status" aria-live="polite" aria-busy="true" className="flex items-start gap-3 rounded-lg border border-indigo-400/50 bg-indigo-950/35 p-3 text-sm text-indigo-100">
             <span aria-hidden="true" className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-300 border-t-transparent"/>
             {submitStage?(()=>{
@@ -491,9 +500,9 @@ export function ManualSellReview({address,funder,credentials,positions,orders,la
                 className="ui-button-secondary px-4 py-2.5 text-sm disabled:opacity-40">
                 {en?'Recheck':'重新核验'}</button>}
             <button type="button" disabled={!signReady} onClick={()=>void execute()}
-              className="ui-button-trade min-w-[165px] flex-1 px-4 py-2.5 text-sm font-bold disabled:cursor-not-allowed">
+              className="ui-button-trade min-w-[165px] flex-1 px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed">
               {submitStage?<span className="inline-flex items-center justify-center gap-2">
-                <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"/>
+                <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"/>
                 {sellSubmitProgress(submitStage,language).title}
               </span>:lastSubmission?.asset===active&&!review?
                 (lastSubmission.outcome==='live'?(en?'SELL confirmed':'SELL 已挂单'):(en?'Awaiting verification':'待核对订单')):

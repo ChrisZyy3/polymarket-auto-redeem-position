@@ -9,9 +9,9 @@ import { ManualSellReview, type SellReviewRequest } from "./manual-sell-review";
 import { OpenOrdersTable } from "./open-orders-table";
 import { reviewSellBalance } from "@/lib/sell-balance-review";
 
-export function BrowserClobPanel({profileAddress,queryAddress,positions,language,activeMode,targetAprInputs,selectedAssets,proposedQuantities,onQuantityChange,reviewRequest,orderCenterRequest,onSnapshotChange}:{
+export function BrowserClobPanel({profileAddress,queryAddress,positions,language,activeMode,targetAprInputs,defaultTargetAprPercent,selectedAssets,proposedQuantities,onQuantityChange,reviewRequest,orderCenterRequest,onSnapshotChange}:{
  profileAddress:string|null;queryAddress:string;positions:EnrichedPosition[];language:"zh"|"en";
- activeMode:'yield'|'sell';targetAprInputs:Record<string,string>;
+ activeMode:'yield'|'sell';targetAprInputs:Record<string,string>;defaultTargetAprPercent:number;
  selectedAssets:string[];proposedQuantities:Record<string,string>;onQuantityChange:(asset:string,value:string)=>void;
  reviewRequest:SellReviewRequest;orderCenterRequest:{serial:number;asset?:string}|null;
  onSnapshotChange:(next:{orders:ClobOrder[]|null;ready:boolean})=>void;
@@ -98,7 +98,7 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
     <ManualSellReview key={address+'-'+profileAddress}
       address={address} funder={profileAddress} credentials={creds.current}
       positions={positions} orders={orders} language={language}
-      ordersReady={ordersReady&&!busy} targetAprInputs={targetAprInputs}
+      ordersReady={ordersReady&&!busy} targetAprInputs={targetAprInputs} defaultTargetAprPercent={defaultTargetAprPercent}
       selectedAssets={selectedAssets} proposedQuantities={proposedQuantities}
       onQuantityChange={onQuantityChange} reviewRequest={reviewRequest}
       onOpenOrders={asset=>{setOrderCenterAsset(asset);setOrderCenterOpen(true);}}
@@ -108,11 +108,11 @@ export function BrowserClobPanel({profileAddress,queryAddress,positions,language
         setTime(Date.now());setBalance(null);setBalanceError("");
       }}
     />}
-  {orderCenterOpen&&<div className="fixed inset-0 z-[85] flex justify-end bg-slate-950/70 backdrop-blur-sm"
+  {orderCenterOpen&&<div className="fixed inset-0 z-[85] flex justify-end ui-backdrop"
     onMouseDown={e=>{if(e.target===e.currentTarget)setOrderCenterOpen(false);}}>
     <aside role="dialog" aria-modal="true" aria-label={en?'Order center':'订单中心'}
-      className="ui-dialog flex h-full w-full max-w-[700px] flex-col overflow-hidden border-l">
-      <header className="ui-dialog-header flex shrink-0 items-center justify-between border-b border-slate-700/40 px-5 py-5">
+      className="ui-dialog ui-order-center flex h-full w-full max-w-[720px] flex-col overflow-hidden">
+      <header className="ui-dialog-header ui-ticket-header flex shrink-0 items-center justify-between gap-3">
         <div><h3 className="flex items-center gap-2 text-lg font-semibold text-slate-100"><ClipboardList className="h-5 w-5 text-cyan-300" aria-hidden="true"/>{en?'Order center':'订单中心'}</h3>
           <p className="mt-1 text-xs text-slate-400">{en?'All official LIVE orders · includes orders without current positions.':'全部 LIVE 挂单，包含已无持仓的 BUY / SELL。'}</p></div>
         <button type="button" aria-label={en?'Close order center':'关闭订单中心'} onClick={()=>setOrderCenterOpen(false)}

@@ -23,6 +23,8 @@ export function shouldAutoRecheckSell(i:{
  return i.active&&i.hasReview&&!i.busy&&!i.locked&&i.ordersReady&&!i.pending&&!i.uncertain&&i.configChanged;
 }
 export function sellBlockReasonText(reason:string,language:'zh'|'en'):string{
+ if(reason==='settlement_unverified')return language==='zh'?'预计结算日期缺失、已过期或与市场元数据不一致':'Estimated settlement date is missing, expired or mismatched';
+ if(reason==='orders_unverified_or_stale')return language==='zh'?'挂单数据未核实或已过期，请重新核验':'Order data is unverified or stale; recheck';
  if(reason==='invalid_quantity')return language==='zh'
   ?'拟卖份额无效、低于市场最小下单量，或不足 0.01 份；如刚完成挂单，请先在订单中心确认已有 SELL，勿重复下单'
   :'Invalid shares, below market minimum, or less than 0.01 share; if just submitted, verify existing SELL before retry';

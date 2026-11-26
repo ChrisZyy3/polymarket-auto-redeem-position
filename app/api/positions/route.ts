@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   try {
     const [allPositions, availableBalance] = await Promise.all([
       fetchCurrentPositions(address, Number.isFinite(minSize) && minSize >= 0 ? minSize : 0.1),
-      fetchCashBalance(address).catch(() => 0),
+      fetchCashBalance(address).then(balance => Number.isFinite(balance) && balance >= 0 ? balance : null).catch(() => null),
     ]);
 
     const minimumValue = Number.isFinite(minValue) && minValue >= 0 ? minValue : 1;
@@ -84,8 +84,9 @@ export async function GET(request: NextRequest) {
     const summary = {
       totalPositions: allEnriched.length,
       totalValue,
-      totalBalance: totalValue + availableBalance,
+      totalBalance: availableBalance === null ? null : totalValue + availableBalance,
       availableBalance,
+      balanceStatus: availableBalance === null ? "unavailable" : "ok",
       avgHoldApr: weightedAvg(p => p.holdApr),
       avgCostApr: weightedAvg(p => p.costApr),
     };

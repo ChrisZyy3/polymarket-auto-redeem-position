@@ -102,3 +102,27 @@ test("parsePortfolioAddresses rejects missing or invalid addresses", () => {
   assert.throws(() => parsePortfolioAddresses(undefined), /POLYMARKET_USER_ADDRESSES/);
   assert.throws(() => parsePortfolioAddresses("0xinvalid"), /Invalid EVM address/);
 });
+
+test("daily performance uses actual Beijing calendar days and reports the first record", () => {
+  const at = new Date("2026-11-26T10:00:00Z");
+  const first = snapshot("2026-08-10T16:30:00Z",100);
+  const prior = snapshot("2026-11-24T16:30:00Z",120); // Nov 25 Beijing
+  const today = snapshot("2026-11-25T16:30:00Z",123); // Nov 26 Beijing
+  const metrics = calculateHistoryMetrics([today,first,prior],at);
+  assert.equal(metrics.firstRecordedAt,first.recordedAt);
+  assert.equal(metrics.latestRecordedAt,today.recordedAt);
+  assert.equal(metrics.yesterdayRecordedAt,prior.recordedAt);
+  assert.equal(metrics.balanceChange1d,3);
+  assert.ok(Math.abs(metrics.change1d! - 0.025)<1e-12);
+  for(const incomplete of [[first,today],[first,prior],[first,prior,snapshot("2026-11-27T00:00:00Z",200)]]) {
+    const result=calculateHistoryMetrics(incomplete,at);
+    assert.equal(result.change1d,null);
+    assert.equal(result.balanceChange1d,null);
+  }
+  const zero=calculateHistoryMetrics([snapshot(prior.recordedAt,0),today],at);
+  assert.equal(zero.change1d,null);
+  assert.equal(zero.balanceChange1d,123);
+  const empty=calculateHistoryMetrics([],at);
+  assert.equal(empty.firstRecordedAt,null);
+  assert.equal(empty.change1d,null);
+});

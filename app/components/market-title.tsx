@@ -48,7 +48,7 @@ export function MarketTitle({ title, outcome, marketUrl, language }: MarketTitle
       <span
         id={textId}
         ref={textRef}
-        className={`min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-slate-200 transition-colors group-hover:text-cyan-400 ${
+        className={`min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] ui-market-title font-medium text-slate-200 transition-colors group-hover:text-cyan-400 ${
           expanded ? "" : "line-clamp-3 md:line-clamp-none"
         }`}
       >
@@ -85,10 +85,10 @@ export function MarketTitle({ title, outcome, marketUrl, language }: MarketTitle
         </div>
       )}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 md:inline-flex">
+        <span className="sr-only">
           {isEnglish ? "Outcome" : "持有方向"}
         </span>
-        <span className="min-w-0 break-words text-xs font-semibold text-cyan-400 [overflow-wrap:anywhere]">
+        <span className="ui-outcome min-w-0 break-words [overflow-wrap:anywhere]">
           {outcome}
         </span>
         {canExpand ? (
