@@ -38,7 +38,7 @@ test("performance metrics span the page above the initially collapsed chart",()=
 
 test("KPI descriptions remain closed initially and cannot overlay the amount in their own card",()=>{
  const page=read("app/page.tsx"),css=read("app/globals.css");
- const card=page.slice(page.indexOf("function SummaryCard("));
+ const card=read("app/components/summary-card.tsx");
  assert.match(card,/<details className="ui-kpi-info shrink-0"/);
  assert.doesNotMatch(card,/<details[^>]*\sopen(?:\s|=|>)/);
  assert.match(card,/onBlur=/);assert.match(card,/event.key === "Escape"/);

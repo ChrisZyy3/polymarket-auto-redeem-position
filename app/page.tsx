@@ -51,26 +51,15 @@ import {
   resolveSellTargetAprInput, holdDecisionForPosition,
 } from "@/lib/position-apr-strategy";
 import type { EnrichedPosition } from "@/lib/types";
+import { formatNumber,formatPercent,formatUsd,shortenAddress } from "@/lib/dashboard-format";
+import { filterPortfolioPositions,type PositionFilter,type PortfolioResponse as ApiResponse } from "@/lib/portfolio-intelligence";
+import { SummaryCard } from "@/app/components/summary-card";
+import { PositionFilters } from "@/app/components/position-filters";
+import { PortfolioRiskPanel } from "@/app/components/portfolio-risk-panel";
+import { fetchDashboardPortfolio } from "@/lib/dashboard-data";
 
 // Structure definition for Dashboard statistics summary
 // 看板统计汇总结构接口定义
-interface Summary {
-  totalPositions: number;
-  totalValue: number;
-  totalBalance: number | null;
-  availableBalance: number | null;
-  balanceStatus: "ok" | "unavailable";
-  avgHoldApr: number;
-}
-
-// Format API response payload
-// API 请求返回的数据负荷接口定义
-interface ApiResponse {
-  fetchedAt: string;
-  summary: Summary;
-  positions: EnrichedPosition[];
-}
-
 interface HistoryResponse {
   snapshots: PortfolioSnapshot[];
   metrics: PortfolioHistoryMetrics;
@@ -132,35 +121,6 @@ function serializeTargetAprInputs(inputs: Record<string, string>): string {
  * Shorten hex addresses to improve visual presentation
  * 缩短显示以太坊钱包地址以优化视觉排版 (例: 0x1234...5678)
  */
-function shortenAddress(address: string): string {
-  return address.length > 12 ? `${address.slice(0, 6)}...${address.slice(-4)}` : address;
-}
-
-/**
- * Formats a decimal to a percentage representation (e.g. 0.082 -> 8.2%)
- * 将浮点数格式化为带指定小数位数的百分比字符串
- */
-function formatPercent(value: number | null | undefined, digits = 1): string {
-  if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return `${(value * 100).toFixed(digits)}%`;
-}
-
-/**
- * Formats numbers into readable financial representations
- * 将数字格式化为保留指定小数位的金融展示字符串
- */
-function formatNumber(value: number | null | undefined, digits = 2): string {
-  if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return value.toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
-}
-
-function formatUsd(value: number | null | undefined): string {
-  return typeof value === "number" && Number.isFinite(value) ? "$" + formatNumber(value) : "—";
-}
-
 function formatSignedChange(value: number, decimals: number): string {
   const magnitude = Math.abs(value) < 1e-10 ? 0 : value;
   return `${magnitude > 0 ? "+" : magnitude < 0 ? "−" : ""}${Math.abs(magnitude).toFixed(decimals)}`;
@@ -241,6 +201,8 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [positionSearch,setPositionSearch]=useState("");
+  const [positionFilter,setPositionFilter]=useState<PositionFilter>("all");
   const [history, setHistory] = useState<string[]>([]);
   const [holdAprThreshold, setHoldAprThreshold] = useState(DEFAULT_HOLD_APR_THRESHOLD);
   const [language, setLanguage] = useState<Language>("zh");
@@ -249,7 +211,7 @@ export default function Home() {
   const [sellSelected,setSellSelected]=useState<string[]>([]);
   const [sellQuotesRefreshing,setSellQuotesRefreshing]=useState(false);
   const [sellQuantities,setSellQuantities]=useState<Record<string,string>>({});
-  const [clobSnapshot,setClobSnapshot]=useState<{orders:ClobOrder[]|null;ready:boolean}>({orders:null,ready:false});
+  const [clobSnapshot,setClobSnapshot]=useState<{orders:ClobOrder[]|null;ready:boolean;observedAt?:number}>({orders:null,ready:false});
   const [reviewRequest,setReviewRequest]=useState<SellReviewRequest>(null);
   const [orderCenterRequest,setOrderCenterRequest]=useState<{serial:number;asset?:string}|null>(null);
   const workspaceSerial=useRef(0);
@@ -434,6 +396,7 @@ export default function Home() {
   // Memoize positions from state payload
   // 缓存提取并解析的仓位数组
   const positions = useMemo(() => data?.positions ?? [], [data]);
+  const filteredPositions=useMemo(()=>tradeMode==="yield"?filterPortfolioPositions(positions,positionSearch,positionFilter,holdAprThreshold):positions,[positions,positionSearch,positionFilter,holdAprThreshold,tradeMode]);
   const previousTokenPrices = useMemo(
     () => new Map(dailyPositionHistory?.status === "ok"
       ? dailyPositionHistory.positions.map(item => [item.tokenId, item] as const)
@@ -450,15 +413,7 @@ export default function Home() {
   ).length, [positions, holdAprThreshold]);
   const totalAssetValue = data?.summary.totalBalance ?? null;
   const cashBalanceUnavailable = data !== null && (data.summary.balanceStatus === "unavailable" || !Number.isFinite(data.summary.availableBalance));
-  const marketValues = useMemo(() => {
-    const values = new Map<string, number>();
-    positions.forEach((position) => {
-      const marketKey = position.conditionId || position.eventSlug || position.slug || position.asset;
-      const currentValue = Number.isFinite(position.currentValue) ? position.currentValue : 0;
-      values.set(marketKey, (values.get(marketKey) ?? 0) + currentValue);
-    });
-    return values;
-  }, [positions]);
+  const marketValues = useMemo(() => new Map((data?.summary.marketExposures??[]).map(item=>[item.key,item.value])),[data]);
 
   async function loadPositionQuote(
     position: EnrichedPosition,
@@ -897,10 +852,11 @@ export default function Home() {
   // Setup React Table instance
   // 初始化 React Table 表格引擎实例
   const table = useReactTable({
-    data: positions,
+    data: filteredPositions,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
+    getRowId: row=>`${row.proxyWallet.toLowerCase()}:${row.asset}`,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
@@ -952,25 +908,7 @@ export default function Home() {
     setExpandedPositionKey(null);
     setQuoteStates({});
     try {
-      const encodedAddress = encodeURIComponent(addr);
-      const [res, historyRes, positionHistoryRes] = await Promise.all([
-        fetch(`/api/positions?address=${encodedAddress}&aprThreshold=${holdAprThreshold}&minValue=${DUST_POSITION_VALUE_USD}`),
-        fetch(`/api/portfolio-history?address=${encodedAddress}`).catch(() => null),
-        fetch(`/api/position-change?address=${encodedAddress}`).catch(() => null),
-      ]);
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || (isEnglish ? "Request failed. Check your connection or wallet address." : "请求接口失败，请检查网络或钱包地址格式"));
-      }
-      // History is auxiliary: failed GitHub reads must never break live data.
-      const [historyJson, changeJson] = await Promise.all([
-        historyRes?.ok
-          ? historyRes.json().catch(() => null) as Promise<HistoryResponse | null>
-          : Promise.resolve(null),
-        positionHistoryRes?.ok
-          ? positionHistoryRes.json().catch(() => null) as Promise<DailyPositionResponse | null>
-          : Promise.resolve(null),
-      ]);
+      const {portfolio:json,history:historyJson,change:changeJson}=await fetchDashboardPortfolio<HistoryResponse,DailyPositionResponse>(addr,holdAprThreshold,DUST_POSITION_VALUE_USD);
       if (requestVersion !== queryRequestVersion.current) return;
       setData(json as ApiResponse);
       setPortfolioHistory(historyJson);
@@ -1063,6 +1001,7 @@ export default function Home() {
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
+        <a href="/accounts" className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"All Accounts":"全部账户"}</a>
         <ThemeSwitch language={language} />
         <div className="ui-segmented" aria-label={isEnglish ? "Language" : "语言"}>
           <Languages className="ml-2 h-4 w-4 text-cyan-400" aria-hidden="true" />
@@ -1252,7 +1191,7 @@ export default function Home() {
               label={isEnglish ? "Available balance" : "链上可用余额"}
               value={formatUsd(data?.summary.availableBalance)}
               icon={<Wallet className="h-4 w-4 text-emerald-400" />}
-              tooltip={isEnglish ? "Liquid pUSD available for trading" : "钱包中可用于买入市场的流动 pUSD 现金总额"}
+              tooltip={isEnglish ? "On-chain pUSD balance, before accounting for open BUY orders" : "链上 pUSD 余额，尚未扣除未成交 BUY 挂单占用"}
             />
             <SummaryCard
               label={isEnglish ? "Position value" : "当前持仓市值"}
@@ -1265,7 +1204,7 @@ export default function Home() {
               label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
               value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
               icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
-              tooltip={isEnglish ? "Mark APR plus verified eligible holding rewards, weighted by position value" : "按当前市值加权的综合 APR = 市场 Mark APR + 已核实 Holding Rewards APR；未确认资格的奖励不计入"}
+              tooltip={isEnglish ? "Known active-position APRs weighted by market value. Unknown rates are excluded; see data coverage below." : "按已知 APR 的未赎回仓位市值加权；未知 APR 不按零计算，覆盖比例见风险面板。奖励仅计入已确认资格。"}
             />
 
       </section>
@@ -1335,6 +1274,8 @@ export default function Home() {
         <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
+      {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={address} language={language}/>}
+
       {/* Positions detailed tables container / 仓位细分数据列表 */}
       <div className="ui-surface ui-position-workspace relative overflow-hidden">
 
@@ -1397,6 +1338,7 @@ export default function Home() {
         </div>
 
 
+        {tradeMode==='yield'&&<PositionFilters positions={positions} search={positionSearch} filter={positionFilter} threshold={holdAprThreshold} language={language} onSearch={value=>{setPositionSearch(value);setExpandedPositionKey(null);}} onFilter={value=>{setPositionFilter(value);setExpandedPositionKey(null);}}/>}
         <BrowserClobPanel profileAddress={profileAddress} queryAddress={address} positions={positions} language={language}
           activeMode={tradeMode} targetAprInputs={targetAprInputs} defaultTargetAprPercent={holdAprThreshold}
           selectedAssets={sellSelected} proposedQuantities={sellQuantities}
@@ -1502,13 +1444,13 @@ export default function Home() {
                   </Fragment>
                 );
               })}
-              {positions.length === 0 && (
+              {filteredPositions.length === 0 && (
                 <tr>
                   <td
                     colSpan={columns.length}
                     className="px-4 py-16 text-center text-sm font-medium text-slate-400"
                   >
-                    {emptyPositionsMessage}
+                    {positions.length>0?(isEnglish?"No matching positions. Clear your filters.":"没有符合筛选条件的仓位，请清除筛选。"):emptyPositionsMessage}
                   </td>
                 </tr>
               )}
@@ -1620,6 +1562,9 @@ function PositionQuotePanel({
           </p>
           <p className="mt-1 text-[11px] text-slate-500">{position.endDate??(en?"Date unverified":"日期待核实")}</p>
         </div>
+      </div>
+      <div className="ui-conditional-line mt-3" title={en?"Conditional on this Outcome paying $1, excluding fees and rewards.":"以该方向每份最终兑付 $1 为条件，不含费用或奖励。"}>
+        <span>ROI <strong>{formatPercent(position.holdRoi,2)}</strong></span><span>Mark APY <strong>{formatPercent(position.markApy,2)}</strong></span><span>{en?"Conditional gain":"条件剩余收益"} <strong>{formatUsd(position.expectedProfit)}</strong></span>
       </div>
       <p role="status" className={"mt-3 rounded-xl border px-3 py-2.5 text-xs leading-5 "+(low?
         "border-amber-500/30 bg-amber-950/20 text-amber-200":decision==="continue_holding"?
@@ -1856,30 +1801,3 @@ function HistoryMetric({
 
 // Summary Card sub-component for metrics overview
 // 看板统计卡片子组件
-function SummaryCard({label, value, icon, tooltip, primary = false}: {
-  label: string; value: string | number; icon?: React.ReactNode; tooltip?: string; primary?: boolean;
-}) {
-  return (
-    <div className="ui-stat-card ui-kpi-cell" data-primary={primary}>
-      <div className="ui-metric-label ui-kpi-label flex min-w-0 items-center gap-1.5">
-        {icon && <span className="ui-kpi-icon shrink-0">{icon}</span>}
-        <span className="min-w-0 flex-1">{label}</span>
-        {tooltip && <details className="ui-kpi-info shrink-0"
-          onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false;
-          }}
-          onKeyDown={event => {
-            if (event.key === "Escape" && event.currentTarget.open) {
-              event.preventDefault();
-              event.currentTarget.open = false;
-            }
-          }}>
-          <summary aria-label={`${label}: ${tooltip}`} className="ui-icon-button" title={label}><Info aria-hidden="true" className="h-3.5 w-3.5" /></summary>
-          <p className="ui-kpi-tooltip">{tooltip}</p>
-        </details>}
-      </div>
-      <div className="ui-kpi-value-row mt-2 min-w-0"><span className="ui-number ui-kpi-value">{value}</span></div>
-    </div>
-  );
-}
-
