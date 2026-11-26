@@ -1,3 +1,4 @@
+import { priceForApr } from "./yield-math";
 import { ceilToTick } from "./poly-yield/yield";
 import { normalizeSdkSellShares } from "./sdk-sell-quantity";
 
@@ -41,7 +42,7 @@ export function prepareManualSell(i:SellPreflightInput):SellPreflight {
   if(orderShares!==null && (orderShares>i.positionShares-reserved+1e-8 || (i.availableShares!==null && orderShares>i.availableShares+1e-8)))reasons.push("insufficient_available_shares");
   if(reasons.length)return {status:"blocked",reasons:[...new Set(reasons)]};
   const days=(i.settlementMs!-i.nowMs)/86400000;
-  const floor=1/(1+i.targetAprPercent/100*days/365);
+  const floor=priceForApr(i.targetAprPercent/100,days) ?? Number.NaN;
   const price=ceilToTick(Math.max(floor,i.bestAsk!),i.tick!);
   if(!Number.isFinite(price)||price>=1||price>1-i.tick!+1e-10||price<=i.bestBid!)return {status:"blocked",reasons:["no_legal_post_only_price"]};
   return {status:"review",price,quantity:orderShares!,observedReservedShares:reserved,effectiveGtdSeconds:604800,expirationSec:Math.floor(i.nowMs/1000)+604800+60,postOnly:true,orderType:"GTD",side:"SELL"};

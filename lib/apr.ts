@@ -1,3 +1,4 @@
+import { conditionalRoi, conditionalApr } from "./yield-math";
 import type { Position } from "./types";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -57,8 +58,8 @@ export interface AprResult {
   position: Position;
   curPrice: number;
   avgPrice: number;
-  holdRoi: number;
-  costRoi: number;
+  holdRoi: number | null;
+  costRoi: number | null;
   daysToSettle: number;
   holdApr: number | null;
   costApr: number | null;
@@ -69,8 +70,8 @@ export function calcApr(position: Position, now: Date = new Date()): AprResult {
   const curPrice = position.curPrice;
   const avgPrice = position.avgPrice;
 
-  const holdRoi = curPrice > 0 ? (1 - curPrice) / curPrice : 0;
-  const costRoi = avgPrice > 0 ? (1 - avgPrice) / avgPrice : 0;
+  const holdRoi = conditionalRoi(curPrice);
+  const costRoi = conditionalRoi(avgPrice);
 
   let daysToSettle = Number.NaN;
   let holdApr: number | null = null;
@@ -87,8 +88,8 @@ export function calcApr(position: Position, now: Date = new Date()): AprResult {
       if (daysToSettle <= 0) {
         note = "已过结算日";
       } else {
-        holdApr = curPrice > 0 && curPrice < 1 ? (holdRoi * 365) / daysToSettle : 0;
-        costApr = avgPrice > 0 && avgPrice < 1 ? (costRoi * 365) / daysToSettle : 0;
+        holdApr = conditionalApr(curPrice, daysToSettle);
+        costApr = conditionalApr(avgPrice, daysToSettle);
         if (curPrice <= 0 || curPrice >= 1) {
           note = "市价无套利空间";
         }
@@ -111,5 +112,6 @@ export function isLosing(result: AprResult, priceThreshold: number): boolean {
 /** Mark's simple remaining APR at a share price, as percent; no fees. */
 export function simpleRemainingAprPercent(price:number,days:number):number|null {
  if(!Number.isFinite(price)||price<=0||price>=1||!Number.isFinite(days)||days<=0)return null;
- return (1/price-1)*365/days*100;
+ const rate=conditionalApr(price,days);
+ return rate===null?null:rate*100;
 }

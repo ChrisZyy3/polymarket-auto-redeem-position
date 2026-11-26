@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCurrentPositions, fetchCashBalance, filterPositionsByMinimumValue } from '@/lib/polymarket';
-import { calcApr, needsAttention, isLosing } from '@/lib/apr';
+import { calcApr, isLosing } from '@/lib/apr';
 import type { EnrichedPosition } from '@/lib/types';
 import { holdingRewardForSlug, combinedHoldingApr } from '@/lib/holding-rewards';
+import { conditionalApy, conditionalRemainingProfit } from '@/lib/yield-math';
+import { summarizePortfolio } from '@/lib/portfolio-intelligence';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -10,93 +12,50 @@ export async function GET(request: NextRequest) {
   const aprThreshold = parseFloat(searchParams.get('aprThreshold') || '8');
   const minSize = parseFloat(searchParams.get('minSize') || '0.1');
   const minValue = parseFloat(searchParams.get('minValue') || '1');
-
-  if (!address) {
-    return NextResponse.json({ error: 'Missing address' }, { status: 400 });
-  }
-
+  if (!address) return NextResponse.json({error:'Missing address'},{status:400});
   try {
+    // Use the same unfiltered source as the daily portfolio recorder.
     const [allPositions, availableBalance] = await Promise.all([
-      fetchCurrentPositions(address, Number.isFinite(minSize) && minSize >= 0 ? minSize : 0.1),
-      fetchCashBalance(address).then(balance => Number.isFinite(balance) && balance >= 0 ? balance : null).catch(() => null),
+      fetchCurrentPositions(address, 0),
+      fetchCashBalance(address).then(v=>Number.isFinite(v)&&v>=0?v:null).catch(()=>null),
     ]);
-
-    const minimumValue = Number.isFinite(minValue) && minValue >= 0 ? minValue : 1;
-    const visiblePositions = filterPositionsByMinimumValue(allPositions, minimumValue);
-    const holding = visiblePositions.filter(p => !p.redeemable);
-    const redeemable = visiblePositions.filter(p => p.redeemable);
-
-    const uniqueSlugs = [...new Set(holding.map(p => p.eventSlug || p.slug).filter(Boolean))];
-    const rewards = new Map(await Promise.all(uniqueSlugs.map(async slug =>
-      [slug, await holdingRewardForSlug(slug, fetch, undefined, holding.find(p => (p.eventSlug || p.slug) === slug)?.conditionId)] as const
-    )));
-    const enrichedHolding: EnrichedPosition[] = holding.map(p => {
-      const result = calcApr(p);
-      const reward = rewards.get(p.eventSlug || p.slug) ?? { eligible:null, apr:0 };
-      const effectiveHoldApr = combinedHoldingApr(result.holdApr, reward.apr);
-      const hasCurrentLoss = Number.isFinite(p.cashPnl) && p.cashPnl < 0;
-      const status = hasCurrentLoss || isLosing(result, 0.5)
-        ? 'losing'
-        : (effectiveHoldApr === null || effectiveHoldApr * 100 < aprThreshold)
-          ? 'attention'
-          : 'good';
-      return {
-        ...p,
-        holdRoi: result.holdRoi,
-        costRoi: result.costRoi,
-        markApr: result.holdApr,
-        holdingRewardApr: reward.apr,
-        holdingRewardEligible: reward.eligible,
-        holdApr: effectiveHoldApr,
-        costApr: result.costApr,
-        daysToSettle: result.daysToSettle,
-        status,
-        expectedProfit: p.size * result.holdRoi,
-        note: result.note,
-      };
-    });
-
-    const enrichedRedeemable: EnrichedPosition[] = redeemable.map(p => ({
-      ...p,
-      holdRoi: 0,
-      costRoi: 0,
-      holdApr: null,
-      markApr: null,
-      holdingRewardApr: 0,
-      holdingRewardEligible: null,
-      costApr: null,
-      daysToSettle: 0,
-      status: 'redeemable' as const,
-      expectedProfit: 0,
-    }));
-
-    const allEnriched = [...enrichedHolding, ...enrichedRedeemable];
-
-    // 按当前仓位价值加权，避免小仓位的极端 APR 拉偏整体均值
-    const totalHoldingValue = enrichedHolding.reduce((sum, p) => sum + p.currentValue, 0);
-    const weightedAvg = (pick: (p: EnrichedPosition) => number | null) =>
-      totalHoldingValue > 0
-        ? enrichedHolding.reduce((sum, p) => sum + (pick(p) || 0) * p.currentValue, 0) / totalHoldingValue
-        : 0;
-
-    const totalValue = allEnriched.reduce((sum, p) => sum + p.currentValue, 0);
-
-    const summary = {
-      totalPositions: allEnriched.length,
-      totalValue,
-      totalBalance: availableBalance === null ? null : totalValue + availableBalance,
-      availableBalance,
-      balanceStatus: availableBalance === null ? "unavailable" : "ok",
-      avgHoldApr: weightedAvg(p => p.holdApr),
-      avgCostApr: weightedAvg(p => p.costApr),
+    const holding=allPositions.filter(p=>!p.redeemable);
+    // Cache a single Gamma response per event for this request, but evaluate
+    // reward eligibility against EACH condition ID (not the first market).
+    const requests=new Map<string,Promise<Response>>();
+    const eventFetch:typeof fetch=async (input,init)=>{
+      const key=String(input);
+      let pending=requests.get(key);
+      if(!pending){pending=fetch(input,init);requests.set(key,pending);}
+      return (await pending).clone();
     };
-
-    return NextResponse.json({
-      fetchedAt: new Date().toISOString(),
-      summary,
-      positions: allEnriched,
+    const rewardKey=(p:typeof holding[number])=>JSON.stringify([p.eventSlug||p.slug,p.conditionId]);
+    const unique=[...new Map(holding.map(p=>[rewardKey(p),p])).values()];
+    const rewards=new Map<string,Awaited<ReturnType<typeof holdingRewardForSlug>>>();
+    for(let i=0;i<unique.length;i+=12){
+      await Promise.all(unique.slice(i,i+12).map(async p=>{
+        rewards.set(rewardKey(p),await holdingRewardForSlug(p.eventSlug||p.slug,eventFetch,undefined,p.conditionId));
+      }));
+    }
+    const now=new Date();
+    const allEnriched:EnrichedPosition[]=allPositions.map(p=>{
+      if(p.redeemable)return {...p,holdRoi:0,costRoi:0,holdApr:null,markApr:null,holdingRewardApr:0,
+        holdingRewardEligible:null,costApr:null,daysToSettle:0,status:'redeemable',expectedProfit:0,markApy:null};
+      const result=calcApr(p,now);
+      const reward=rewards.get(rewardKey(p))??{eligible:null,apr:0};
+      const holdApr=combinedHoldingApr(result.holdApr,reward.apr);
+      return {...p,holdRoi:result.holdRoi,costRoi:result.costRoi,markApr:result.holdApr,
+        markApy:conditionalApy(p.curPrice,result.daysToSettle),holdingRewardApr:reward.apr,
+        holdingRewardEligible:reward.eligible,holdApr,costApr:result.costApr,daysToSettle:result.daysToSettle,
+        status:(Number.isFinite(p.cashPnl)&&p.cashPnl<0)||isLosing(result,.5)?'losing':holdApr===null||holdApr*100<=aprThreshold?'attention':'good',
+        expectedProfit:conditionalRemainingProfit(p.size,p.curPrice),note:result.note};
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Failed to fetch' }, { status: 500 });
+    const minimumValue=Number.isFinite(minValue)&&minValue>=0?minValue:1;
+    const minimumSize=Number.isFinite(minSize)&&minSize>=0?minSize:.1;
+    const positions=filterPositionsByMinimumValue(allEnriched.filter(p=>p.size>=minimumSize),minimumValue);
+    return NextResponse.json({fetchedAt:new Date().toISOString(),summary:summarizePortfolio(allEnriched,availableBalance,positions.length),positions},
+      {headers:{"Cache-Control":"no-store, max-age=0"}});
+  } catch(error) {
+    return NextResponse.json({error:error instanceof Error?error.message:'Failed to fetch'},{status:500});
   }
 }

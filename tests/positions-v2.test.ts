@@ -105,7 +105,11 @@ test("the reported route returns 200 on v2 even when Gamma is unavailable", asyn
     const body = await response.json();
     assert.equal(body.positions.length, 1);
     assert.equal(body.summary.availableBalance, 1);
-    assert.equal(body.summary.totalBalance, 10);
+    assert.equal(body.summary.totalBalance, 10.99);
+    assert.equal(body.summary.totalValue, 9.99);
+    assert.equal(body.summary.totalPositions, 2);
+    assert.equal(body.summary.visiblePositions, 1);
+    assert.ok(Math.abs(body.positions[0].expectedProfit - 1)<1e-12);
     assert.equal(body.summary.balanceStatus, "ok");
     assert.equal(body.positions[0].holdingRewardEligible, null);
     assert.equal(body.positions[0].holdingRewardApr, 0);

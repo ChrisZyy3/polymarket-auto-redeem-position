@@ -1,3 +1,4 @@
+import { priceForApr } from "./yield-math";
 import { ceilToTick } from "./poly-yield/yield";
 import { simpleRemainingAprPercent } from "./apr";
 import type { PositionQuote } from "./position-quote";
@@ -58,8 +59,8 @@ export function buildMarkAutoSellPlan(input: {
   if(days===null||!Number.isFinite(days)||days<=0) {
     return {...base,status:"invalid_window",reason:"settlement_date_missing_or_passed"};
   }
-  const theoretical=1/(1+targetAprPercent/100*days/365);
-  if(!Number.isFinite(theoretical)||theoretical<=0||theoretical>=1) {
+  const theoretical=priceForApr(targetAprPercent/100,days);
+  if(theoretical===null||theoretical<=0||theoretical>=1) {
     return {...base,status:"invalid_window",reason:"invalid_theoretical_price"};
   }
   base.theoreticalTargetPrice=theoretical;
