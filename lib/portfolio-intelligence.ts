@@ -92,8 +92,9 @@ export function sellCoverage(positions:EnrichedPosition[],orders:ClobOrder[]|nul
   if(total<=0)return null;
   const reserved=new Map<string,number>();
   for(const o of orders.filter(o=>o.side==="SELL")){
-    const remaining=Number(o.original_size)-Number(o.size_matched);
-    if(!validValue(remaining))return null;
+    const original=Number(o.original_size),matched=Number(o.size_matched);
+    if(!validValue(original)||!validValue(matched)||matched>original)return null;
+    const remaining=original-matched;
     reserved.set(o.asset_id,(reserved.get(o.asset_id)??0)+remaining);
   }
   return active.reduce((s,p)=>s+p.currentValue*Math.min(1,(reserved.get(p.asset)??0)/p.size),0)/total;

@@ -9,7 +9,7 @@
 
 ## Data semantics
 - Asset totals include every returned position before display thresholds. Position counts distinguish visible vs full.
-- All Accounts tracks the three public addresses already in daily history (optional explicit POLYMARKET_USER_ADDRESSES override). Fetch sequentially, show account failures; do not sum a partial portfolio as complete.
+- All Accounts tracks the three public addresses already in daily history (optional explicit PUBLIC_TRACKED_PORTFOLIO_ADDRESSES override for intentionally public addresses). Fetch sequentially, show account failures; do not sum a partial portfolio as complete.
 - Historical aggregates include only days where all tracked wallets have valid snapshots. Asset change is not flow-adjusted P&L.
 - ROI = (1-price)/price; simple APR = ROI*365/days; compound APY = (1+ROI)^(365/days)-1. Rates are decimals internally. Conditional remaining gain = shares*(1-price), before fees/rewards, not statistical expected value. Mutually exclusive Outcomes cannot all pay $1.
 - Missing/invalid economics remain unavailable. Combined Hold APR uses known Mark APR and verified eligible rewards; weight only known active-position rates and display known-value coverage. Existing end-date estimates are not settlement guarantees.

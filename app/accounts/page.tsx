@@ -73,6 +73,7 @@ export default function AllAccountsPage(){
     <SummaryCard primary label={en?"Weighted combined hold APR":"加权综合持有 APR"} value={formatPercent(summary?.avgHoldApr)}/>
   </section>
   {summary?.balanceStatus==="unavailable"&&<p role="alert" className="ui-balance-notice">{en?"At least one wallet's cash balance is unavailable.":"至少一个钱包余额读取失败，组合现金和总资产暂不可用。"}</p>}
+  {summary&&summary.totalValue===null&&<p role="alert" className="ui-balance-notice">{en?"At least one wallet has incomplete position valuation.":"至少一个钱包的仓位估值不完整，组合资产暂不可用。"}</p>}
   <section className="ui-surface mt-3 p-4"><h2 className="ui-section-label">{en?"Wallet breakdown":"钱包分布"}</h2>
    <div className="ui-account-breakdown mt-3">
     {registry?.addresses.map(address=>{

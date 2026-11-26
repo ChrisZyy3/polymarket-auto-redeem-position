@@ -17,7 +17,7 @@ test("conditional math shares one decimal convention, explicit APY and APR inver
 });
 test("all positions affect assets, known APR weights only known values, and accounts sum by event",()=>{
  const first=summarizePortfolio([p(),p({asset:"dust",currentValue:.5,holdApr:null,expectedProfit:.1})],10,1);
- assert.equal(first.totalBalance,100.5);assert.equal(first.avgHoldApr,.12);assert.equal(first.aprKnownValue,90);assert.equal(first.visiblePositions,1);
+ assert.equal(first.totalBalance,100.5);assert.ok(Math.abs(first.avgHoldApr!-.12)<1e-12);assert.equal(first.aprKnownValue,90);assert.equal(first.visiblePositions,1);
  const second=summarizePortfolio([p({proxyWallet:b,currentValue:30,holdApr:.24})],20,1);
  const combined=aggregatePortfolios([first,second]);assert.equal(combined.totalBalance,150.5);
  assert.ok(Math.abs(combined.avgHoldApr!-.15)<1e-12);assert.equal(combined.eventExposures[0].value,120.5);

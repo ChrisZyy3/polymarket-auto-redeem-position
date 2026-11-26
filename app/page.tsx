@@ -728,8 +728,8 @@ export default function Home() {
         accessorKey: "currentValue",
         header: isEnglish ? "Value ($)" : "持仓市值 ($)",
         cell: ({ row, getValue }) => {
-          const marketKey = row.original.conditionId || row.original.eventSlug || row.original.slug || row.original.asset;
-          const marketValue = marketValues.get(marketKey) ?? 0;
+          const marketKey = row.original.conditionId || row.original.asset;
+          const marketValue = marketValues.get(marketKey) ?? row.original.currentValue;
           const positionWeight = totalAssetValue !== null && Number.isFinite(totalAssetValue) && totalAssetValue > 0 ? marketValue / totalAssetValue : null;
           const isHighConcentration = positionWeight !== null && positionWeight > 0.3;
           const isConcentrated = positionWeight !== null && positionWeight > 0.2;
@@ -1217,6 +1217,7 @@ export default function Home() {
         </p>
       )}
 
+      {data && data.summary.totalValue===null && <p role="status" className="ui-balance-notice">{isEnglish?"One or more position valuations are missing. Total assets and exposure ratios are unavailable.":"部分仓位估值缺失，持仓市值、资产总额和集中度暂不可用。"}</p>}
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
         <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
           <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>

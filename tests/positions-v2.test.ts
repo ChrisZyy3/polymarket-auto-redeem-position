@@ -150,3 +150,22 @@ test("cash RPC failure is unknown rather than zero, without losing position metr
     rpcBalanceResponse = {result:"0xf4240"};
   }
 });
+
+test("same-event markets receive independent holding reward flags and share one Gamma read",async()=>{
+  const originalFetch=globalThis.fetch;
+  let gammaReads=0;
+  pages=[setup([row,{...row,token_id:"789",condition_id:"0xdef"}])];
+  globalThis.fetch=async()=>{
+    gammaReads++;
+    return Response.json({markets:[{conditionId:"0xabc",holdingRewardsEnabled:true},{conditionId:"0xdef",holdingRewardsEnabled:false}]});
+  };
+  try{
+    const response=await GET(new NextRequest("http://localhost/api/positions?address="+address));
+    const body=await response.json();
+    assert.equal(response.status,200);
+    assert.equal(gammaReads,1);
+    assert.equal(body.positions[0].holdingRewardEligible,true);
+    assert.equal(body.positions[1].holdingRewardEligible,false);
+    assert.equal(body.positions[1].holdingRewardApr,0);
+  }finally{globalThis.fetch=originalFetch;}
+});
