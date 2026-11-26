@@ -497,3 +497,26 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
  .ui-account-breakdown { grid-template-columns:minmax(0,1fr); }
  .ui-position-filters { padding:10px 12px; }
 }
+
+/* V2.8 · Maturity & Analytics; neutral theme, tabular numbers. */
+.ui-maturity-section { margin-top:12px; padding:16px; }
+.ui-maturity-account-status { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.ui-maturity-bars { display:grid; gap:5px; }
+.ui-maturity-bar-row { display:grid; grid-template-columns:minmax(115px,1fr) minmax(60px,2fr) minmax(120px,1fr); align-items:center; gap:12px; width:100%; text-align:left; padding:9px 10px; border:1px solid transparent; border-radius:var(--ui-radius-inner); }
+.ui-maturity-bar-row:hover,.ui-maturity-bar-row[aria-pressed="true"] { background:var(--ui-surface-deep); border-color:var(--ui-line); }
+.ui-maturity-track { height:10px; background:var(--ui-surface-deep); border:1px solid var(--ui-line); border-radius:4px; overflow:hidden; }
+.ui-maturity-fill { display:block; height:100%; background:var(--ui-foreground); opacity:.72; border-radius:3px; }
+.ui-maturity-fill-muted { opacity:.38; }
+.ui-maturity-cash,.ui-native-pnl-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border:1px solid var(--ui-line); border-radius:var(--ui-radius-inner); }
+.ui-maturity-cash>div,.ui-native-pnl-cell { min-width:0; padding:12px; border-right:1px solid var(--ui-line); }
+.ui-maturity-cash>div:last-child,.ui-native-pnl-cell:last-child { border-right:0; }
+.ui-maturity-table { min-width:820px; }
+.ui-maturity-warning { color:var(--ui-warn); }
+@media(max-width:767px) {
+ .ui-maturity-section { padding:12px; }
+ .ui-maturity-account-status { grid-template-columns:minmax(0,1fr); }
+ .ui-maturity-bar-row { grid-template-columns:minmax(100px,1fr) minmax(40px,1fr) minmax(108px,auto); gap:7px; padding:8px 4px; }
+ .ui-native-pnl-grid,.ui-maturity-cash { grid-template-columns:minmax(0,1fr); }
+ .ui-native-pnl-cell,.ui-maturity-cash>div { border-right:0; border-bottom:1px solid var(--ui-line); }
+ .ui-native-pnl-cell:last-child,.ui-maturity-cash>div:last-child { border-bottom:0; }
+}

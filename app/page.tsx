@@ -1002,6 +1002,7 @@ export default function Home() {
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
         <a href="/accounts" className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"All Accounts":"全部账户"}</a>
+        <a href={/^0x[0-9a-f]{40}$/i.test(address.trim())?"/maturity?address="+encodeURIComponent(address.trim()):"/maturity"} className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"Maturity & P/L":"资金日历"}</a>
         <ThemeSwitch language={language} />
         <div className="ui-segmented" aria-label={isEnglish ? "Language" : "语言"}>
           <Languages className="ml-2 h-4 w-4 text-cyan-400" aria-hidden="true" />
