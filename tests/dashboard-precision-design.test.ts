@@ -18,3 +18,18 @@ test("SELL uses full title and streamlined guarded order ticket",()=>{
  assert.match(review,/disabled=\{!signReady\}/);assert.match(review,/client.sign\(/);assert.match(review,/client.post\(signed\)/);
  assert.doesNotMatch(review,/type="checkbox"|setCoverage|setSettlementDates/);
 });
+
+test("performance metrics span the page above the initially collapsed chart",()=>{
+ const page=read("app/page.tsx"),css=read("app/globals.css"),chart=read("app/components/portfolio-history-chart.tsx");
+ const start=page.indexOf('<section className="ui-history-grid"');
+ const end=page.indexOf('</section>',start);
+ const history=page.slice(start,end);
+ assert.ok(start>=0&&end>start);
+ assert.equal((history.match(/<HistoryMetric\b/g)??[]).length,3);
+ assert.ok(history.indexOf('className="ui-history-metrics')<history.indexOf('<PortfolioHistoryChart'));
+ assert.match(history,/id="performance-summary-title" className="sr-only"/);
+ assert.match(css,/\.ui-history-grid \{ display: grid; grid-template-columns: minmax\(0,1fr\);/);
+ assert.match(css,/\.ui-history-metrics \{ display: grid; grid-template-columns: repeat\(3,minmax\(0,1fr\)\);/);
+ assert.match(css,/@media \(max-width: 639px\) \{\s*\.ui-history-metrics \{ grid-template-columns: minmax\(0,1fr\);/);
+ assert.match(chart,/\[isExpanded, setIsExpanded\] = useState\(false\)/);
+});

@@ -1250,9 +1250,8 @@ export default function Home() {
       </section>
 
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
-        <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
-        <div className="ui-history-metrics ui-surface">
-          <h2 className="ui-section-label ui-history-label">{isEnglish?"Performance":"收益表现"}</h2>
+        <div className="ui-history-metrics ui-surface" role="group" aria-labelledby="performance-summary-title">
+          <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
           label={isEnglish ? "Change since first record" : "记录以来变化 / 年化"}
           value={data ? formatHistoryChange(
@@ -1284,6 +1283,7 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
+        <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
