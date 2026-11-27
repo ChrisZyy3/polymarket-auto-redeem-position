@@ -560,3 +560,10 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
  .ui-card-padded > .ui-collapse-body { padding:10px 12px 12px; }
  .ui-card-kpis .ui-kpi-cell:nth-child(2) { border-start-end-radius:0; }
 }
+
+/* V2.9 API diagnostic card, folded by default. */
+.ui-api-status-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.ui-api-status-grid>div { min-width:0; }
+.ui-api-health-table { min-width:790px; }
+.ui-api-warning { color:var(--ui-warn); }
+@media(max-width:767px){.ui-api-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }}

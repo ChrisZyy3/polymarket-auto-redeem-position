@@ -25,10 +25,10 @@ export function rewardEligibility(payload: unknown, conditionId?: string): boole
   if (verdicts.includes(false)) return false;
   return null;
 }
-export async function holdingRewardForSlug(slug:string,fetcher?:typeof fetch,annualRate=HOLDING_REWARD_APR,conditionId?:string):Promise<{eligible:boolean|null;apr:number;observedAt?:string;source?:ReadSource}> {
+export async function holdingRewardForSlug(slug:string,fetcher?:typeof fetch,annualRate=HOLDING_REWARD_APR,conditionId?:string,timeoutMs=7500):Promise<{eligible:boolean|null;apr:number;observedAt?:string;source?:ReadSource}> {
   if (!/^[a-zA-Z0-9_-]{1,180}$/.test(String(slug || ""))) return {eligible:null,apr:0};
   try {
-    const result=await readPublicJson("reward-event",GAMMA+"/events/slug/"+encodeURIComponent(slug),{fetcher,timeoutMs:7500});
+    const result=await readPublicJson("reward-event",GAMMA+"/events/slug/"+encodeURIComponent(slug),{fetcher,timeoutMs});
     const eligible=rewardEligibility(result.data,conditionId);
     return {eligible,apr:eligible===true?annualRate:0,observedAt:result.observedAt,source:result.source};
   } catch {

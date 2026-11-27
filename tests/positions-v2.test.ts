@@ -48,7 +48,7 @@ function setup(data: unknown[], next_cursor: string | null = null) {
 
 test("v2 cursor pages preserve position fields and apply the existing share threshold", async () => {
   requests = [];
-  pages = [setup([row, { ...row, current_size: 0.09 }], "opaque+cursor="),
+  pages = [setup([row, { ...row, token_id:"dust", current_size: 0.09 }], "opaque+cursor="),
     setup([{ ...row, token_id: "789", redeemable: true }])];
   const positions = await fetchCurrentPositions(address);
   assert.equal(positions.length, 2);
@@ -91,7 +91,7 @@ test("an empty wallet succeeds and unavailable numbers are not invented as zero"
 test("invalid pages and repeated cursors fail instead of returning partial portfolios", async () => {
   pages = [{ data: [] }];
   await assert.rejects(fetchCurrentPositions(address), /invalid positions page/);
-  pages = [setup([row], "same"), setup([row], "same")];
+  pages = [setup([row], "same"), setup([{...row,token_id:"other"}], "same")];
   await assert.rejects(fetchCurrentPositions(address), /repeated a positions cursor/);
 });
 
@@ -172,4 +172,11 @@ test("same-event markets receive independent holding reward flags and share one 
     assert.equal(body.positions[1].holdingRewardEligible,false);
     assert.equal(body.positions[1].holdingRewardApr,0);
   }finally{globalThis.fetch=originalFetch;}
+});
+
+test("wrong wallet, duplicate assets and unavailable size never return partial holdings",async()=>{
+ pages=[setup([{...row,proxy_wallet:"0x1111111111111111111111111111111111111111"}])];
+ await assert.rejects(fetchCurrentPositions(address),/mismatched/);
+ pages=[setup([row,row])];await assert.rejects(fetchCurrentPositions(address),/duplicate/);
+ pages=[setup([{...row,current_size:null}])];await assert.rejects(fetchCurrentPositions(address),/invalid/);
 });

@@ -32,7 +32,7 @@ function safeCode(e:unknown):string|null{
  return null;
 }
 const iso=(ms:number)=>new Date(ms).toISOString();
-type Host={active:number;blockedUntil:number;strikes:number;queue:{start:()=>void}[]};
+type Host={active:number;blockedUntil:number;blockedStatus:429|503;strikes:number;queue:{start:()=>void}[]};
 type Cached={result:PublicRead;expiresAt:number};
 function blank(endpoint:PublicEndpoint){
  return {endpoint,host:new URL(originFor(endpoint)).host,requests:0,attempts:0,successes:0,failures:0,cacheHits:0,sharedHits:0,rateLimits:0,lastStatus:null as number|null,lastError:null as ReadErrorKind|null,lastSuccessAt:null as string|null,lastFailureAt:null as string|null,lastLatencyMs:null as number|null};
@@ -44,7 +44,7 @@ export class PublicApiReader {
  private started=Date.now();
  constructor(private fetcher:typeof fetch=(input,init)=>fetch(input,init)){}
  private host(origin:string){
-  let h=this.hosts.get(origin);if(!h){h={active:0,blockedUntil:0,strikes:0,queue:[]};this.hosts.set(origin,h);}return h;
+  let h=this.hosts.get(origin);if(!h){h={active:0,blockedUntil:0,blockedStatus:429,strikes:0,queue:[]};this.hosts.set(origin,h);}return h;
  }
  private stats(e:PublicEndpoint){let s=this.counters.get(e);if(!s){s=blank(e);this.counters.set(e,s);}return s;}
  snapshot(now=Date.now()){
@@ -52,7 +52,7 @@ export class PublicApiReader {
    policy:{concurrencyPerOrigin:CONCURRENCY,queuePerOrigin:QUEUE,metadataTtlMs:TTL,inline429Retry:false},
    endpoints:PUBLIC_ENDPOINTS.map(e=>{const s=this.counters.get(e)??blank(e),h=this.hosts.get(originFor(e));return {...s,blockedUntil:h&&h.blockedUntil>now?iso(h.blockedUntil):null};})};
  }
- private gate(e:PublicEndpoint,h:Host){const remaining=h.blockedUntil-Date.now();if(remaining>0)throw new PublicApiError(e,"cooldown",429,remaining);}
+ private gate(e:PublicEndpoint,h:Host){const remaining=h.blockedUntil-Date.now();if(remaining>0)throw new PublicApiError(e,"cooldown",h.blockedStatus,remaining);}
  private release(h:Host){const next=h.queue.shift();if(next)next.start();else h.active--;}
  private async acquire(e:PublicEndpoint,h:Host,deadline:number):Promise<()=>void>{
   this.gate(e,h);if(deadline<=Date.now())throw new PublicApiError(e,"timeout");
@@ -67,7 +67,9 @@ export class PublicApiReader {
  private block(h:Host,retryAfter:number|null,rateLimited:boolean){
   if(rateLimited)h.strikes=Math.min(5,h.strikes+1);
   const wait=Math.max(rateLimited?Math.min(60000,5000*2**Math.max(0,h.strikes-1)):1000,retryAfter??0);
-  h.blockedUntil=Math.max(h.blockedUntil,Math.min(8e15,Date.now()+wait));
+  const until=Math.min(8e15,Date.now()+wait);
+  if(until>=h.blockedUntil){h.blockedUntil=until;h.blockedStatus=rateLimited?429:503;}
+  return Math.max(wait,h.blockedUntil-Date.now());
  }
  private async attempt(e:PublicEndpoint,url:URL,deadline:number,s:Counters){
   const h=this.host(url.origin),release=await this.acquire(e,h,deadline);
@@ -82,10 +84,9 @@ export class PublicApiReader {
      const status=Number.isInteger(res.status)?res.status:res.ok?200:0;
      if(!res.ok){
       const after=parseRetryAfter(res.headers);
-      if(status===429)this.block(h,after,true);
-      else if(status===503&&after!==null&&after>0)this.block(h,after,false);
+      const effective=status===429?this.block(h,after,true):status===503&&after!==null&&after>0?this.block(h,after,false):after;
       try{void res.body?.cancel().catch(()=>{});}catch{}
-      throw new PublicApiError(e,status===429?"rate_limit":"http",status,after);
+      throw new PublicApiError(e,status===429?"rate_limit":"http",status,effective);
      }
      let data:unknown;try{data=await res.json();}catch{throw new PublicApiError(e,"invalid-response",status);}
      if(controller.signal.aborted)throw new PublicApiError(e,"timeout");
@@ -123,6 +124,7 @@ export class PublicApiReader {
     catch(error){
      // Only a bounded gateway retry; never retry 429, 4xx, or timeout inline.
      if(!(error instanceof PublicApiError)||error.status===null||!RETRYABLE.has(error.status))throw error;
+     if(error.status===503&&error.retryAfterMs!==null&&error.retryAfterMs>0)throw error;
      const wait=Math.max(350+Math.floor(Math.random()*150),error.retryAfterMs??0);
      if(wait>2000||Date.now()+wait+250>=deadline)throw error;
      await new Promise<void>(resolve=>setTimeout(resolve,wait));

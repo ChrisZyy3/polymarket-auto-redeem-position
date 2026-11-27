@@ -1,0 +1,23 @@
+name: Public API User-Agent Probe
+on:
+  pull_request:
+    types: [opened, reopened]
+    paths:
+      - "scripts/probe-api-user-agent.mjs"
+      - ".github/workflows/api-user-agent-probe.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: public-api-ua-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Low-load read-only comparison
+        run: node scripts/probe-api-user-agent.mjs

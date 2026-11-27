@@ -49,3 +49,10 @@ test("limits concurrency, rejects unknown hosts and write paths, never exposes q
  await assert.rejects(r.read("book","https://clob.polymarket.com/order"),/Unsupported/);
  await assert.rejects(r.read("book","https://user:pass@clob.polymarket.com/book"),/Unsupported/);
 });
+
+test("503 Retry-After defers without claiming a 429; passive diagnostics never read upstream",async()=>{
+ let calls=0;const r=new PublicApiReader(async()=>{calls++;return new Response("",{status:503,headers:{"Retry-After":"60"}});});
+ await assert.rejects(r.read("positions",positions),(e:unknown)=>e instanceof PublicApiError&&e.status===503);
+ await assert.rejects(r.read("pnl","https://data-api.polymarket.com/v2/user-pnl"),(e:unknown)=>e instanceof PublicApiError&&e.kind==="cooldown"&&e.status===503);
+ r.snapshot();assert.equal(calls,1);
+});

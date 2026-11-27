@@ -57,6 +57,7 @@ import { filterPortfolioPositions,type PositionFilter,type PortfolioResponse as 
 import { SummaryCard } from "@/app/components/summary-card";
 import { PositionFilters } from "@/app/components/position-filters";
 import { PortfolioRiskPanel } from "@/app/components/portfolio-risk-panel";
+import { ApiReadStatus } from "@/app/components/api-read-status";
 import { fetchDashboardPortfolio } from "@/lib/dashboard-data";
 
 // Structure definition for Dashboard statistics summary
@@ -971,7 +972,7 @@ export default function Home() {
     ? "Today's recorded total assets versus yesterday's recorded total assets. Both Beijing calendar days must have a snapshot. Not a rolling 24-hour return."
     : "按北京时间比较今日与昨日的总资产快照；任一天缺失均不计算，并非滚动24小时收益。";
   const fetchedAtLabel = data
-    ? `${isEnglish ? "Updated" : "数据获取于"} ${formatDateTime(data.fetchedAt, language)}`
+    ? `${isEnglish ? "Read started" : "持仓读取始于"} ${formatDateTime(data.fetchedAt, language)}`
     : loading
       ? (isEnglish ? "Loading portfolio…" : "正在读取持仓数据…")
       : emptyMetricValue;
@@ -1285,6 +1286,7 @@ export default function Home() {
         <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
+      {data&&<ApiReadStatus data={data} language={language}/>}
       {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={address} language={language}/>}
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
