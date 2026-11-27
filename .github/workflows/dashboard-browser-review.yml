@@ -1,0 +1,45 @@
+name: Dashboard Browser Review
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/review-dashboard-browser.mjs"
+      - ".github/workflows/dashboard-browser-review.yml"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Install isolated browser test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/poly-review" --no-save --package-lock=false --ignore-scripts playwright@1.51.1
+          node "$RUNNER_TEMP/poly-review/node_modules/playwright/cli.js" install chromium
+      - name: Build local production app
+        run: npm run build
+      - name: Desktop and mobile UI regression (synthetic read-only data)
+        run: |
+          npm run start -- --hostname 127.0.0.1 --port 3100 > "$RUNNER_TEMP/poly-review-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:3100/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3100/ >/dev/null
+          REVIEW_PLAYWRIGHT_MODULE="$RUNNER_TEMP/poly-review/node_modules/playwright/index.mjs" node scripts/review-dashboard-browser.mjs

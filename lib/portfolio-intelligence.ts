@@ -9,7 +9,7 @@ export type PortfolioSummary = {
   activeValue: number | null; aprKnownValue: number; costAprKnownValue: number;
   conditionalRemainingProfit: number | null; eventExposures: Exposure[]; marketExposures: Exposure[];
 };
-export type PortfolioResponse = {fetchedAt:string;summary:PortfolioSummary;positions:EnrichedPosition[]};
+export type PortfolioResponse = {fetchedAt:string;completedAt?:string;freshness?:{positionsReadCompletedAt:string;rewardKnownMarkets:number;rewardTotalMarkets:number;rewardOldestObservedAt:string|null;rewardCacheHits:number};summary:PortfolioSummary;positions:EnrichedPosition[]};
 const validValue = (n:unknown): n is number => typeof n==="number" && Number.isFinite(n) && n>=0;
 const validRate = (n:unknown): n is number => typeof n==="number" && Number.isFinite(n);
 function sumOrNull(values:(number|null)[]):number|null {
@@ -77,7 +77,7 @@ export function filterPortfolioPositions(positions:EnrichedPosition[],search:str
       case "soon":return !p.redeemable&&validRate(p.daysToSettle)&&p.daysToSettle>0&&p.daysToSettle<=7;
       case "loss":return !p.redeemable&&validRate(p.cashPnl)&&p.cashPnl<0;
       case "redeemable":return p.redeemable;
-      case "unknown":return !p.redeemable&&(!validRate(p.holdApr)||!validRate(p.daysToSettle)||p.daysToSettle<=0);
+      case "unknown":return !p.redeemable&&(p.holdingRewardEligible===null||!validRate(p.holdApr)||!validRate(p.daysToSettle)||p.daysToSettle<=0);
       default:return true;
     }
   });

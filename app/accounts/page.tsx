@@ -6,12 +6,12 @@ import {ThemeSwitch} from "@/app/components/theme-switch";
 import {PositionFilters} from "@/app/components/position-filters";
 import {PortfolioRiskPanel} from "@/app/components/portfolio-risk-panel";
 import {PortfolioHistoryChart} from "@/app/components/portfolio-history-chart";
-import {fetchPortfolio} from "@/lib/dashboard-data";
+import {fetchPortfolio,PortfolioRequestError,portfolioErrorMessage} from "@/lib/dashboard-data";
 import {aggregatePortfolios,filterPortfolioPositions,type PortfolioResponse,type PositionFilter} from "@/lib/portfolio-intelligence";
 import {formatUsd,formatPercent,shortenAddress} from "@/lib/dashboard-format";
 import type {PortfolioSnapshot,PortfolioHistoryMetrics} from "@/lib/portfolio-history";
 
-type Account={address:string;portfolio:PortfolioResponse|null;error?:string};
+type Account={address:string;portfolio:PortfolioResponse|null;error?:unknown;skipped?:boolean};
 type Registry={addresses:string[];history:{snapshots:PortfolioSnapshot[];metrics:PortfolioHistoryMetrics}|null};
 export default function AllAccountsPage(){
  const [language,setLanguage]=useState<"zh"|"en">("zh"),en=language==="en";
@@ -33,15 +33,21 @@ export default function AllAccountsPage(){
      const response=await fetch("/api/portfolio-accounts",{cache:"no-store",signal:current.signal});
      if(!response.ok)throw Error("Tracked accounts unavailable");
      const list=await response.json() as Registry;
-     if(!Array.isArray(list.addresses)||!list.addresses.length||list.addresses.length>10)throw Error("Invalid accounts");
+     if(!Array.isArray(list.addresses)||!list.addresses.length||list.addresses.length>10||list.addresses.some(a=>typeof a!=="string"||!/^0x[0-9a-f]{40}$/i.test(a))||new Set(list.addresses.map(a=>a.toLowerCase())).size!==list.addresses.length)throw Error("Invalid accounts");
      if(current.signal.aborted)return;
      setRegistry(list);
      // Sequential reads deliberately avoid multiplying upstream rate-limit pressure.
      const results:Account[]=[];
-     for(const address of list.addresses){
+     for(const [index,address] of list.addresses.entries()){
        if(current.signal.aborted)return;
        try{const portfolio=await fetchPortfolio(address,rate,1,current.signal);results.push({address,portfolio});}
-       catch(e){if(current.signal.aborted)return;results.push({address,portfolio:null,error:e instanceof Error?e.message:"Unavailable"});}
+       catch(e){
+        if(current.signal.aborted)return;results.push({address,portfolio:null,error:e});
+        if(e instanceof PortfolioRequestError&&(e.status===429||(e.retryAfterMs??0)>0)){
+         for(const skipped of list.addresses.slice(index+1))results.push({address:skipped,portfolio:null,skipped:true});
+         setAccounts([...results]);break;
+        }
+       }
        if(!current.signal.aborted)setAccounts([...results]);
      }
    }catch(e){if(!current.signal.aborted)setError(e instanceof Error?e.message:"Unavailable");}
@@ -59,6 +65,8 @@ export default function AllAccountsPage(){
  },[]);
  function changeLanguage(next:"zh"|"en"){setLanguage(next);try{localStorage.setItem("polymarket-dashboard-language",next);}catch{}}
  const metrics=registry?.history?.metrics;
+ const rewardIncomplete=successful.some(a=>a.portfolio?.freshness&&a.portfolio.freshness.rewardKnownMarkets<a.portfolio.freshness.rewardTotalMarkets);
+ const deferred=accounts.some(a=>a.skipped);
  const moneyChange=(amount:number|null|undefined,rate:number|null|undefined)=>amount==null?"—":(amount>=0?"+":"−")+formatUsd(Math.abs(amount))+" ("+formatPercent(rate,2)+")";
  return <main id="main-content" className="ui-main ui-workspace relative z-10 mx-auto w-full">
   <header className="ui-hero ui-page-header flex flex-wrap items-center justify-between gap-3">
@@ -66,7 +74,9 @@ export default function AllAccountsPage(){
    <div className="flex flex-wrap items-center gap-2"><a href="/" className="ui-button-secondary px-3 py-2 text-xs">{en?"Single account":"单钱包"}</a><a href="/maturity" className="ui-button-secondary px-3 py-2 text-xs">{en?"Maturity & P/L":"资金日历"}</a><ThemeSwitch language={language}/><button className="ui-button-secondary px-3 py-2 text-xs" onClick={()=>changeLanguage(en?"zh":"en")}>{en?"中文":"EN"}</button><button className="ui-button-primary px-3 py-2 text-xs" disabled={loading} onClick={()=>void load(threshold)}>{loading?(en?"Loading…":"读取中…"):(en?"Refresh":"刷新")}</button></div>
   </header>
   <p role="status" className="ui-risk-note mt-3">{en?"Accounts loaded":"已读取账户"}：{successful.length}/{registry?.addresses.length??"—"} · {complete?(en?"Complete":"完整"):(en?"Combined totals unavailable until all wallets succeed":"未全部读取成功，组合总计暂不可用")}</p>
-  {error&&<p role="alert" className="ui-balance-notice">{error}</p>}
+  {error&&<p role="alert" className="ui-balance-notice">{en?"Unable to read tracked accounts. Refresh to retry.":"预设账户读取失败，请刷新重试。"}</p>}
+  {!loading&&registry&&!complete&&<p role="alert" className="ui-balance-notice">{deferred?(en?"Rate limit or cooldown: remaining wallets were not queried. Refresh after the indicated wait.":"API 限流或冷却：已暂停剩余钱包查询，请在提示的等待时间后刷新。"):(en?"Partial results only. Combined totals are unavailable.":"仅展示已成功读取的仓位，组合总计暂不可用。")}</p>}
+  {rewardIncomplete&&<p role="status" className="ui-balance-notice">{en?"Some holding rewards are unverified. Combined APR excludes unknown rewards.":"部分持有奖励未核实，综合 APR 暂不包含未知奖励。"}</p>}
   <CollapsibleCard cardId="accounts.assets" title={en?"Asset summary":"资产概览"} language={language} summary={formatUsd(summary?.totalBalance)+" · APR "+formatPercent(summary?.avgHoldApr)} className="ui-card-kpis">
   <section className="ui-kpi-grid" aria-label={en?"Combined assets":"组合资产"}>
     <SummaryCard primary label={en?"Total portfolio value":"资产总价值"} value={formatUsd(summary?.totalBalance)}/>
@@ -81,8 +91,10 @@ export default function AllAccountsPage(){
    <div className="ui-account-breakdown mt-3">
     {registry?.addresses.map(address=>{
       const a=accounts.find(item=>item.address===address),s=a?.portfolio?.summary;
-      return <div className="ui-account-item" key={address}><div className="flex items-center justify-between gap-2"><a className="font-mono text-sm font-semibold underline underline-offset-4" href={"/?address="+encodeURIComponent(address)} title={address}>{shortenAddress(address)}</a><span className="text-xs text-slate-400">{a?.portfolio?(en?"Ready":"已读取"):a?.error?(en?"Failed":"失败"):"…"}</span></div>
+      return <div className="ui-account-item" key={address}><div className="flex items-center justify-between gap-2"><a className="font-mono text-sm font-semibold underline underline-offset-4" href={"/?address="+encodeURIComponent(address)} title={address}>{shortenAddress(address)}</a><span className="text-xs text-slate-400">{a?.portfolio?(en?"Ready":"已读取"):a?.skipped?(en?"Deferred":"已暂停"):a?.error?(en?"Failed":"失败"):"…"}</span></div>
        <p className="ui-risk-value mt-2">{formatUsd(s?.totalBalance)}</p><p className="ui-risk-note">{en?"Cash":"现金"} {formatUsd(s?.availableBalance)} · APR {formatPercent(s?.avgHoldApr)}</p>
+       {a?.portfolio&&<p className="ui-risk-note">{en?"Read started":"持仓读取始于"} {new Date(a.portfolio.fetchedAt).toLocaleString(en?"en-GB":"zh-CN",{timeZone:"Asia/Shanghai",hour12:false})} {en?"BJT":"北京时间"}</p>}
+       {a?.error!=null&&<p role="status" className="ui-risk-note ui-api-warning break-words">{portfolioErrorMessage(a.error,en)}</p>}
       </div>;
     })}
    </div>
@@ -103,7 +115,7 @@ export default function AllAccountsPage(){
     <div className="ui-table-viewport overflow-auto" role="region" aria-label={en?"Combined holdings":"组合持仓"} tabIndex={0}>
      <table className="ui-table ui-positions-table ui-all-accounts-table w-full text-sm"><thead><tr>{[en?"Market / outcome":"市场 / 方向",en?"Wallet":"钱包",en?"Mark":"市价",en?"Value":"市值",en?"Hold APR":"持有 APR",en?"Days":"天数",en?"P/L":"浮盈亏"].map(label=><th key={label} scope="col" className="px-3 py-3 text-left whitespace-nowrap">{label}</th>)}</tr></thead>
      <tbody>{visible.map(p=><tr key={p.proxyWallet.toLowerCase()+":"+p.asset} className="border-b border-slate-800/50"><td className="min-w-[220px] px-3 py-3"><span className="font-medium break-words">{p.title}</span><p className="text-xs text-slate-400">{p.outcome}</p></td><td className="px-3 py-3 whitespace-nowrap"><a className="font-mono underline underline-offset-2" href={"/?address="+encodeURIComponent(p.proxyWallet)}>{shortenAddress(p.proxyWallet)}</a></td><td className="ui-number px-3 py-3 text-right whitespace-nowrap">{formatPercent(p.curPrice,2)}</td><td className="ui-number px-3 py-3 text-right whitespace-nowrap">{formatUsd(p.currentValue)}</td><td className="ui-number px-3 py-3 text-right whitespace-nowrap">{formatPercent(p.holdApr)}</td><td className="ui-number px-3 py-3 text-right whitespace-nowrap">{Number.isFinite(p.daysToSettle)?p.daysToSettle.toFixed(1):"—"}</td><td className="ui-number px-3 py-3 text-right whitespace-nowrap">{formatUsd(p.cashPnl)}</td></tr>)}
-       {!visible.length&&<tr><td colSpan={7} className="p-8 text-center text-slate-400">{loading?(en?"Loading…":"读取中…"):(en?"No matching positions":"无匹配仓位")}</td></tr>}
+       {!visible.length&&<tr><td colSpan={7} className="p-8 text-center text-slate-400">{loading?(en?"Loading…":"读取中…"):!complete?(en?"No verified matching rows; some accounts are unavailable.":"暂无已核实的匹配仓位；部分账户不可用。"):(en?"No matching positions":"无匹配仓位")}</td></tr>}
      </tbody></table>
     </div>
   </CollapsibleCard>

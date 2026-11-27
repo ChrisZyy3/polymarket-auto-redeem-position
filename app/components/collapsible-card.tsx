@@ -4,20 +4,20 @@ import {CardToggle} from "./card-toggle";
 import {readCardExpansion,writeCardExpansion} from "@/lib/card-expansion";
 
 export function useCardExpanded(cardId:string,defaultExpanded=true){
- const [state,setState]=useState({expanded:defaultExpanded,restored:false});
+ const [state,setState]=useState({cardId,expanded:defaultExpanded,restored:false});
  useEffect(()=>{
   let expanded=defaultExpanded;
   try{expanded=readCardExpansion(window.localStorage,cardId,defaultExpanded);}catch{}
-  setState({expanded,restored:true});
+  setState({cardId,expanded,restored:true});
  },[cardId,defaultExpanded]);
  useEffect(()=>{
-  if(!state.restored)return;
+  if(!state.restored||state.cardId!==cardId)return;
   try{writeCardExpansion(window.localStorage,cardId,state.expanded);}catch{}
  },[cardId,state]);
  const setExpanded=useCallback((value:SetStateAction<boolean>)=>{
-  setState(old=>({expanded:typeof value==="function"?value(old.expanded):value,restored:old.restored}));
+  setState(old=>({...old,expanded:typeof value==="function"?value(old.expanded):value}));
  },[]);
- return [state.expanded,setExpanded] as const;
+ return [state.cardId===cardId?state.expanded:defaultExpanded,setExpanded] as const;
 }
 
 export function CollapsibleCard({cardId,title,language,summary,defaultExpanded=true,className="",children}:{

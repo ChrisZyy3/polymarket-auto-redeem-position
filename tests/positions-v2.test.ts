@@ -48,7 +48,7 @@ function setup(data: unknown[], next_cursor: string | null = null) {
 
 test("v2 cursor pages preserve position fields and apply the existing share threshold", async () => {
   requests = [];
-  pages = [setup([row, { ...row, current_size: 0.09 }], "opaque+cursor="),
+  pages = [setup([row, { ...row, token_id:"dust", current_size: 0.09 }], "opaque+cursor="),
     setup([{ ...row, token_id: "789", redeemable: true }])];
   const positions = await fetchCurrentPositions(address);
   assert.equal(positions.length, 2);
@@ -91,14 +91,14 @@ test("an empty wallet succeeds and unavailable numbers are not invented as zero"
 test("invalid pages and repeated cursors fail instead of returning partial portfolios", async () => {
   pages = [{ data: [] }];
   await assert.rejects(fetchCurrentPositions(address), /invalid positions page/);
-  pages = [setup([row], "same"), setup([row], "same")];
+  pages = [setup([row], "same"), setup([{...row,token_id:"other"}], "same")];
   await assert.rejects(fetchCurrentPositions(address), /repeated a positions cursor/);
 });
 
 test("the reported route returns 200 on v2 even when Gamma is unavailable", async () => {
   pages = [setup([row, { ...row, token_id: "dust", current_value: 0.99 }])];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error("Gamma unavailable"); };
+  globalThis.fetch = async (input,init) => { if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw new Error("Gamma unavailable"); };
   try {
     const response = await GET(new NextRequest(`http://localhost/api/positions?address=${address}&aprThreshold=12&minValue=1`));
     assert.equal(response.status, 200);
@@ -122,7 +122,7 @@ test("the reported route returns 200 on v2 even when Gamma is unavailable", asyn
 
 test("cash RPC failure is unknown rather than zero, without losing position metrics", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error("Gamma unavailable"); };
+  globalThis.fetch = async (input,init) => { if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw new Error("Gamma unavailable"); };
   try {
     for (const failure of [{error:{code:-32000,message:"RPC unavailable"}},{result:"0x"},{result:null}]) {
       pages = [setup([row])];
@@ -155,7 +155,8 @@ test("same-event markets receive independent holding reward flags and share one 
   const originalFetch=globalThis.fetch;
   let gammaReads=0;
   pages=[setup([row,{...row,token_id:"789",condition_id:"0xdef"}])];
-  globalThis.fetch=async()=>{
+  globalThis.fetch=async(input,init)=>{
+    if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);
     gammaReads++;
     return Response.json({markets:[{conditionId:"0xabc",holdingRewardsEnabled:true},{conditionId:"0xdef",holdingRewardsEnabled:false}]});
   };
@@ -164,8 +165,55 @@ test("same-event markets receive independent holding reward flags and share one 
     const body=await response.json();
     assert.equal(response.status,200);
     assert.equal(gammaReads,1);
+    assert.equal(body.freshness.rewardKnownMarkets,2);
+    assert.equal(body.freshness.rewardCacheHits,1);
+    assert.ok(Date.parse(body.fetchedAt)<=Date.parse(body.completedAt));
     assert.equal(body.positions[0].holdingRewardEligible,true);
     assert.equal(body.positions[1].holdingRewardEligible,false);
     assert.equal(body.positions[1].holdingRewardApr,0);
   }finally{globalThis.fetch=originalFetch;}
+});
+
+test("wrong wallet, duplicate assets and unavailable size never return partial holdings",async()=>{
+ pages=[setup([{...row,proxy_wallet:"0x1111111111111111111111111111111111111111"}])];
+ await assert.rejects(fetchCurrentPositions(address),/mismatched/);
+ pages=[setup([row,row])];await assert.rejects(fetchCurrentPositions(address),/duplicate/);
+ pages=[setup([{...row,current_size:null}])];await assert.rejects(fetchCurrentPositions(address),/invalid/);
+});
+
+test("contradictory pagination flags fail instead of silently truncating positions",async()=>{
+ pages=[{data:[row],pagination:{has_more:true,next_cursor:null}}];
+ await assert.rejects(fetchCurrentPositions(address),/invalid positions page/);
+ pages=[{data:[row],pagination:{has_more:false,next_cursor:"next"}}];
+ await assert.rejects(fetchCurrentPositions(address),/invalid positions page/);
+});
+
+test("portfolio query telemetry distinguishes partial business data and omits diagnostics payload",async()=>{
+ const originalFetch=globalThis.fetch,info=console.info,env=process.env.VERCEL,venv=process.env.VERCEL_ENV;const logs:string[]=[];
+ try{
+  process.env.VERCEL="1";console.info=(line:unknown)=>{logs.push(String(line));};
+  globalThis.fetch=async(input,init)=>{if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw Error("Gamma fixture unavailable");};
+  // A distinct slug avoids any earlier cache entries.
+  pages=[setup([{...row,event_slug:"uncached-telemetry-fixture"}])];
+  rpcBalanceResponse={result:"0xf4240"};
+  const response=await GET(new NextRequest("http://localhost/api/positions?address="+address));
+  assert.equal(response.status,200);const body=await response.json();assert.equal(body.apiHealth,undefined);assert.equal(body.freshness.rewardKnownMarkets,0);
+  const events=logs.filter(l=>l.startsWith("polyyield.reliability.v1 ")).map(l=>JSON.parse(l.slice("polyyield.reliability.v1 ".length)));
+  const query=events.filter(e=>e.event==="portfolio_query");assert.equal(query.length,1);assert.equal(query[0].outcome,"partial");assert.equal(query[0].status,200);assert.equal(query[0].rewardTotal,1);assert.equal(query[0].rewardKnown,0);
+  assert.doesNotMatch(JSON.stringify(events),/0x052f|uncached-telemetry-fixture|Gamma fixture unavailable/);
+ }finally{globalThis.fetch=originalFetch;console.info=info;if(env===undefined)delete process.env.VERCEL;else process.env.VERCEL=env;if(venv===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=venv;}
+});
+
+test("portfolio 429 is logged as a failed query and preserves the retry hint",async()=>{
+ const original=globalThis.fetch,info=console.info,env=process.env.VERCEL;const logs:string[]=[];
+ try{
+  process.env.VERCEL="1";console.info=(line:unknown)=>{logs.push(String(line));};
+  globalThis.fetch=async()=>new Response("",{status:429,headers:{"Retry-After":"60"}});
+  const response=await GET(new NextRequest("http://localhost/api/positions?address="+address));
+  assert.equal(response.status,429);assert.ok(Number(response.headers.get("Retry-After"))>=60);
+  const body=await response.json();assert.equal(body.apiHealth,undefined);
+  const events=logs.filter(l=>l.startsWith("polyyield.reliability.v1 ")).map(l=>JSON.parse(l.slice("polyyield.reliability.v1 ".length)));
+  assert.equal(events.filter(e=>e.event==="upstream_attempt"&&e.status===429).length,1);
+  const q=events.filter(e=>e.event==="portfolio_query");assert.equal(q.length,1);assert.equal(q[0].outcome,"failed");assert.equal(q[0].status,429);assert.equal(q[0].errorKind,"rate_limit");
+ }finally{globalThis.fetch=original;console.info=info;if(env===undefined)delete process.env.VERCEL;else process.env.VERCEL=env;}
 });

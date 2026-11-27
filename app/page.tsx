@@ -57,7 +57,7 @@ import { filterPortfolioPositions,type PositionFilter,type PortfolioResponse as 
 import { SummaryCard } from "@/app/components/summary-card";
 import { PositionFilters } from "@/app/components/position-filters";
 import { PortfolioRiskPanel } from "@/app/components/portfolio-risk-panel";
-import { fetchDashboardPortfolio } from "@/lib/dashboard-data";
+import { fetchDashboardPortfolio,portfolioErrorMessage } from "@/lib/dashboard-data";
 
 // Structure definition for Dashboard statistics summary
 // 看板统计汇总结构接口定义
@@ -224,6 +224,8 @@ export default function Home() {
   const quoteRequestVersion = useRef(0);
   const quoteByAssetVersion = useRef<Record<string,number>>({});
   const queryRequestVersion = useRef(0);
+  const queryController=useRef<AbortController|null>(null);
+  const quoteControllers=useRef<Record<string,AbortController>>({});
   const isEnglish = language === "en";
   const [tableDensity, setTableDensity] = useState<"comfortable"|"compact">("comfortable");
   useEffect(() => { try { if(localStorage.getItem("poly:dashboard:density:v1")==="compact") setTableDensity("compact"); } catch {} }, []);
@@ -245,7 +247,8 @@ export default function Home() {
       // Reuse the existing quote API/cache. Serial reads avoid an unnecessary burst.
       const assets=new Set(sellSelected);
       const targets=positions.filter(p=>!p.redeemable&&(assets.size===0||assets.has(p.asset)));
-      for(const position of targets)await loadPositionQuote(position,holdAprThreshold,true);
+      const version=quoteRequestVersion.current;
+      for(const position of targets){if(version!==quoteRequestVersion.current)break;await loadPositionQuote(position,holdAprThreshold,true);}
     }finally{setSellQuotesRefreshing(false);}
   }
 
@@ -290,12 +293,12 @@ export default function Home() {
     // 获取继续持有 APR 警告门槛配置值
     let threshold = DEFAULT_HOLD_APR_THRESHOLD;
     const thresholdParam = params.get("holdAprThreshold");
-    if (thresholdParam !== null && thresholdParam !== "" && !Number.isNaN(Number(thresholdParam))) {
+    if (thresholdParam !== null && thresholdParam !== "" && Number.isFinite(Number(thresholdParam)) && Number(thresholdParam)>=0) {
       threshold = Number(thresholdParam);
     } else {
       try {
         const stored = localStorage.getItem(HOLD_APR_THRESHOLD_KEY);
-        if (stored !== null && !Number.isNaN(Number(stored))) {
+        if (stored !== null && stored.trim()!=="" && Number.isFinite(Number(stored)) && Number(stored)>=0) {
           threshold = Number(stored);
         }
       } catch {
@@ -315,8 +318,9 @@ export default function Home() {
     const addr = params.get("address")?.trim();
     if (addr && /^0x[a-fA-F0-9]{40}$/.test(addr)) {
       setAddress(addr);
-      void runQuery(addr);
+      void runQuery(addr,threshold);
     }
+    return()=>{queryRequestVersion.current++;queryController.current?.abort();abortQuotes();};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -333,10 +337,7 @@ export default function Home() {
     const version = ++profileRequestVersion.current;
     // Invalidate previous portfolio and quote requests when the connected account changes.
     if (signer || previous) {
-      queryRequestVersion.current += 1;
-      quoteRequestVersion.current += 1;
-      setData(null); setPortfolioHistory(null); setDailyPositionHistory(null);
-      setQuoteStates({}); setExpandedPositionKey(null); setLoading(false); setError(null);
+      invalidatePortfolio();
       setAddress(""); setProfileAddress(null);
       const url = new URL(window.location.href);
       url.searchParams.delete("address");
@@ -380,9 +381,9 @@ export default function Home() {
   // 处理持有 APR 阈值的修改事件，并持久化写入 LocalStorage 与 URL 参数
   function handleThresholdChange(e: React.ChangeEvent<HTMLInputElement>) {
     const value = Number(e.target.value);
-    if (Number.isNaN(value)) return;
+    if (!Number.isFinite(value)||value<0) return;
     setHoldAprThreshold(value);
-    quoteRequestVersion.current += 1;
+    abortQuotes();
     setExpandedPositionKey(null);
     setQuoteStates({});
     try {
@@ -432,6 +433,8 @@ export default function Home() {
     ) return;
 
     const requestVersion=quoteRequestVersion.current;
+    quoteControllers.current[key]?.abort();
+    const controller=new AbortController();quoteControllers.current[key]=controller;
     const assetVersion=(quoteByAssetVersion.current[key]??0)+1;
     quoteByAssetVersion.current[key]=assetVersion;
 
@@ -448,7 +451,7 @@ export default function Home() {
       });
       if (position.endDate) params.set("endDate", position.endDate);
 
-      const response = await fetch(`/api/position-quote?${params.toString()}`, { cache: "no-store" });
+      const response = await fetch(`/api/position-quote?${params.toString()}`, { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]) });
       const payload = (await response.json()) as PositionQuoteResponse;
       if (!response.ok || !payload.ok || !payload.quote) {
         throw new Error(payload.error || (isEnglish ? "Quote request failed" : "获取仓位报价失败"));
@@ -473,12 +476,12 @@ export default function Home() {
           },
         };
       });
-    }
+    }finally{if(quoteControllers.current[key]===controller)delete quoteControllers.current[key];}
   }
 
-  // Only the open position quote is refreshed; no extra wallet API polling.
+  // Only the visible open position quote is refreshed; no extra wallet API polling.
   useEffect(() => {
-    if (!expandedPositionKey) return;
+    if (!positionsExpanded||!expandedPositionKey) return;
     const refresh = () => {
       if (document.visibilityState === "hidden") return;
       const p = positions.find(item => getPositionKey(item) === expandedPositionKey);
@@ -488,7 +491,7 @@ export default function Home() {
     return () => window.clearInterval(timer);
     // Changes to the expanded position reset its five-minute refresh schedule.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandedPositionKey, positions, holdAprThreshold]);
+  }, [positionsExpanded,expandedPositionKey, positions, holdAprThreshold]);
 
   function handleTargetAprChange(asset: string, value: string) {
     if (value && !/^\d*(?:\.\d*)?$/.test(value)) return;
@@ -901,16 +904,29 @@ export default function Home() {
 
   // Primary API trigger to run positions and balance check on a wallet address
   // 核心查询函数：触发后端 API 获取指定钱包的持仓分析数据以及 pUSD 现金资产
-  async function runQuery(addr: string) {
-    const requestVersion = ++queryRequestVersion.current;
+  function abortQuotes(){
+    quoteRequestVersion.current++;
+    for(const controller of Object.values(quoteControllers.current))controller.abort();
+    quoteControllers.current={};
+  }
+  function invalidatePortfolio(){
+    queryRequestVersion.current++;queryController.current?.abort();abortQuotes();
+    setData(null);setLoadedPortfolioAddress(null);setPortfolioHistory(null);setDailyPositionHistory(null);
+    setQuoteStates({});setExpandedPositionKey(null);setLoading(false);setError(null);
+    setSellSelected([]);setSellQuantities({});setReviewRequest(null);setOrderCenterRequest(null);
+  }
+  function editAddress(next:string){
+    profileRequestVersion.current++;setProfileStatus(status=>status==="loading"?"idle":status);
+    invalidatePortfolio();setAddress(next);
+    const url=new URL(window.location.href);url.searchParams.delete("address");window.history.replaceState(null,"",url);
+  }
+  async function runQuery(addr: string,threshold=holdAprThreshold) {
+    invalidatePortfolio();
+    const requestVersion = queryRequestVersion.current;
+    const controller=new AbortController();queryController.current=controller;
     setLoading(true);
-    setError(null);
-    setDailyPositionHistory(null);
-    quoteRequestVersion.current += 1;
-    setExpandedPositionKey(null);
-    setQuoteStates({});
     try {
-      const {portfolio:json,history:historyJson,change:changeJson}=await fetchDashboardPortfolio<HistoryResponse,DailyPositionResponse>(addr,holdAprThreshold,DUST_POSITION_VALUE_USD);
+      const {portfolio:json,history:historyJson,change:changeJson}=await fetchDashboardPortfolio<HistoryResponse,DailyPositionResponse>(addr,threshold,DUST_POSITION_VALUE_USD,controller.signal);
       if (requestVersion !== queryRequestVersion.current) return;
       setData(json as ApiResponse);
       setLoadedPortfolioAddress(addr);
@@ -926,7 +942,7 @@ export default function Home() {
       setData(null);
       setPortfolioHistory(null);
       setDailyPositionHistory(null);
-      setError(err instanceof Error ? err.message : isEnglish ? "Unexpected request error" : "未知的请求链路错误");
+      setError(portfolioErrorMessage(err,isEnglish));
     } finally {
       if (requestVersion === queryRequestVersion.current) setLoading(false);
     }
@@ -970,11 +986,9 @@ export default function Home() {
   const dailyHistoryHint = isEnglish
     ? "Today's recorded total assets versus yesterday's recorded total assets. Both Beijing calendar days must have a snapshot. Not a rolling 24-hour return."
     : "按北京时间比较今日与昨日的总资产快照；任一天缺失均不计算，并非滚动24小时收益。";
-  const fetchedAtLabel = data
-    ? `${isEnglish ? "Updated" : "数据获取于"} ${formatDateTime(data.fetchedAt, language)}`
-    : loading
-      ? (isEnglish ? "Loading portfolio…" : "正在读取持仓数据…")
-      : emptyMetricValue;
+  const fetchedAtLabel = loading
+    ? (isEnglish ? "Loading portfolio…" : "正在读取持仓数据…")
+    : data ? `${isEnglish ? "Read started" : "持仓读取始于"} ${formatDateTime(data.fetchedAt, language)}` : emptyMetricValue;
   const emptyPositionsMessage = loading
     ? (isEnglish ? "Loading positions…" : "正在读取持仓数据…")
     : data
@@ -1067,14 +1081,14 @@ export default function Home() {
                 pattern="0x[a-fA-F0-9]{40}"
                 title={isEnglish ? "Enter a valid 42-character EVM wallet address." : "请输入以 0x 开头的 42 位 EVM 钱包地址。"}
                 value={address}
-                onChange={(e) => { profileRequestVersion.current += 1; setProfileStatus(status => status === "loading" ? "idle" : status); setAddress(e.target.value); }}
+                onChange={(e) => editAddress(e.target.value)}
                 placeholder={isEnglish ? "EVM wallet address, e.g. 0x1234…" : "输入 EVM 钱包地址，如 0x1234…"}
                 className="ui-input h-10 w-full pl-3 pr-11 font-mono text-sm placeholder:font-sans placeholder:text-slate-500"
               />
               {address && (
                 <button
                   type="button"
-                  onClick={() => setAddress("")}
+                  onClick={() => editAddress("")}
                   aria-label={isEnglish ? "Clear wallet address" : "清空钱包地址"}
                   title={isEnglish ? "Clear wallet address" : "清空钱包地址"}
                   className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
@@ -1172,8 +1186,8 @@ export default function Home() {
         * 异常及失败信息捕获面板
         */}
       {error && (
-        <div role="alert" className="mt-5 flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
-          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-rose-500" />
+        <div role="alert" className="ui-balance-notice ui-query-error">
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
             <span className="font-bold">{isEnglish ? "Request failed:" : "查询异常:"}</span> {error}
           </div>
@@ -1225,6 +1239,7 @@ export default function Home() {
         </p>
       )}
 
+      {data?.freshness&&data.freshness.rewardKnownMarkets<data.freshness.rewardTotalMarkets&&<p role="status" className="ui-balance-notice"><AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0"/>{isEnglish?"Some reward eligibility is unknown. Combined APR excludes unverified rewards.":"部分奖励资格未核实，综合 APR 暂不包含未知奖励。"}</p>}
       {data && data.summary.totalValue===null && <p role="status" className="ui-balance-notice">{isEnglish?"One or more position valuations are missing. Total assets and exposure ratios are unavailable.":"部分仓位估值缺失，持仓市值、资产总额和集中度暂不可用。"}</p>}
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
         <CollapsibleCard cardId="portfolio.performance" title={isEnglish?"Performance":"收益表现"} language={language} summary={(isEnglish?"Yesterday ":"较昨日 ")+formatHistoryChange(portfolioHistory?.metrics.change1d,portfolioHistory?.metrics.balanceChange1d,isEnglish).split("\n")[0]} className="ui-card-performance">
@@ -1285,7 +1300,8 @@ export default function Home() {
         <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
-      {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={address} language={language}/>}
+
+      {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={loadedPortfolioAddress??""} language={language}/>}
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}
       <div className="ui-surface ui-position-workspace relative overflow-hidden ui-collapsible-positions" data-expanded={positionsExpanded}>

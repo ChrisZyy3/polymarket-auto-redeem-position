@@ -1,12 +1,8 @@
 import axios from "axios";
 import { config } from "./config";
+import { readPublicJson,PublicApiError } from "./public-api-reader";
 
 import type { Position } from "./types";
-
-const client = axios.create({
-  baseURL: config.polymarketDataApiBaseUrl,
-  timeout: 15000,
-});
 
 export function isValidEvmAddress(address: string): boolean {
   return /^0x[a-fA-F0-9]{40}$/.test(address);
@@ -105,22 +101,28 @@ async function fetchPositionPages(userAddress: string, status: "OPEN" | "REDEEMA
     throw new Error(`Invalid EVM address: ${userAddress}`);
   }
   const positions: Position[] = [];
+  const seenAssets=new Set<string>();
+  const deadline=Date.now()+15000;
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
   do {
-    const response = await client.get<{
-      data: DataApiPosition[];
-      pagination: { next_cursor: string | null };
-    }>("/v2/positions", {
-      params: {
-        user: userAddress, status, limit: 500, cursor,
-        filter_type: "TOKENS", filter_amount: 0,
-      },
-    });
-    const page = response.data;
+    if (seenCursors.size >= 40) throw new Error("Data API v2 position pagination exceeded safe limit");
+    const url=new URL("/v2/positions",config.polymarketDataApiBaseUrl);
+    url.search=new URLSearchParams({user:userAddress,status,limit:"500",filter_type:"TOKENS",filter_amount:"0"}).toString();
+    if(cursor!==undefined)url.searchParams.set("cursor",cursor);
+    const remaining=deadline-Date.now();
+    if(remaining<=0)throw new PublicApiError("positions","timeout");
+    const {data:page}=await readPublicJson<{data:DataApiPosition[];pagination:{next_cursor:string|null;has_more?:boolean}}>("positions",url,{timeoutMs:remaining});
+    if(!page||typeof page!=="object")throw new Error("Data API v2 returned an invalid positions page");
     if (!Array.isArray(page.data) || !page.pagination ||
-        !(page.pagination.next_cursor === null || typeof page.pagination.next_cursor === "string")) {
+        !(page.pagination.next_cursor === null || typeof page.pagination.next_cursor === "string") ||
+        (page.pagination.has_more!==undefined&&(typeof page.pagination.has_more!=="boolean"||page.pagination.has_more!==(page.pagination.next_cursor!==null)))) {
       throw new Error("Data API v2 returned an invalid positions page");
+    }
+    for(const row of page.data){
+      if(!row||typeof row.proxy_wallet!=="string"||row.proxy_wallet.toLowerCase()!==userAddress.toLowerCase()||typeof row.token_id!=="string"||!row.token_id||typeof row.current_size!=="number"||!Number.isFinite(row.current_size)||row.current_size<0||typeof row.redeemable!=="boolean")throw new Error("Data API v2 returned an invalid or mismatched position");
+      if(seenAssets.has(row.token_id))throw new Error("Data API v2 returned a duplicate position");
+      seenAssets.add(row.token_id);
     }
     positions.push(...page.data.map(toPosition));
     cursor = page.pagination.next_cursor ?? undefined;

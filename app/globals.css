@@ -560,3 +560,9 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
  .ui-card-padded > .ui-collapse-body { padding:10px 12px 12px; }
  .ui-card-kpis .ui-kpi-cell:nth-child(2) { border-start-end-radius:0; }
 }
+
+/* V2.9: only actionable warnings are shown on the dashboard. */
+.ui-api-warning { color:var(--ui-warn); }
+.ui-query-error { margin-top:12px; overflow-wrap:anywhere; }
+.ui-query-error>div { min-width:0; }
+@media(max-width:767px){.ui-card-header>h2 { flex:1 1 110px; } .ui-card-summary { flex:0 1 auto; max-width:100%; }}
