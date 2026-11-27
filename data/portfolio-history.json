@@ -2928,6 +2928,30 @@
       "positionsValue": 411946.2781,
       "availableBalance": 1718.32316,
       "positionCount": 19
+    },
+    {
+      "recordedAt": "2026-11-27T09:37:56.618Z",
+      "address": "0x24816c037cdc2c9bd979e69d777541cf560a9b79",
+      "totalBalance": 63431.632174,
+      "positionsValue": 63419.6089,
+      "availableBalance": 12.023274,
+      "positionCount": 9
+    },
+    {
+      "recordedAt": "2026-11-27T09:37:56.618Z",
+      "address": "0x9f7eb5bc88342f01d18754be0439fad79ec282ce",
+      "totalBalance": 35652.896213,
+      "positionsValue": 34737.6138,
+      "availableBalance": 915.282413,
+      "positionCount": 3
+    },
+    {
+      "recordedAt": "2026-11-27T09:37:56.618Z",
+      "address": "0x052f4191cd324a348835a846d34df5b0061e53fb",
+      "totalBalance": 414042.671061,
+      "positionsValue": 403424.325,
+      "availableBalance": 10618.346061,
+      "positionCount": 17
     }
   ]
 }
