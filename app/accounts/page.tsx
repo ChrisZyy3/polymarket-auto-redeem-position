@@ -93,7 +93,7 @@ export default function AllAccountsPage(){
       const a=accounts.find(item=>item.address===address),s=a?.portfolio?.summary;
       return <div className="ui-account-item" key={address}><div className="flex items-center justify-between gap-2"><a className="font-mono text-sm font-semibold underline underline-offset-4" href={"/?address="+encodeURIComponent(address)} title={address}>{shortenAddress(address)}</a><span className="text-xs text-slate-400">{a?.portfolio?(en?"Ready":"已读取"):a?.skipped?(en?"Deferred":"已暂停"):a?.error?(en?"Failed":"失败"):"…"}</span></div>
        <p className="ui-risk-value mt-2">{formatUsd(s?.totalBalance)}</p><p className="ui-risk-note">{en?"Cash":"现金"} {formatUsd(s?.availableBalance)} · APR {formatPercent(s?.avgHoldApr)}</p>
-       {a?.portfolio?.freshness&&<p className="ui-risk-note">{en?"Reward eligibility":"奖励资格核验"} {a.portfolio.freshness.rewardKnownMarkets}/{a.portfolio.freshness.rewardTotalMarkets} · {new Date(a.portfolio.fetchedAt).toLocaleTimeString(en?"en-GB":"zh-CN",{timeZone:"Asia/Shanghai",hour12:false})} {en?"BJT":"北京"}</p>}
+       {a?.portfolio&&<p className="ui-risk-note">{en?"Read started":"持仓读取始于"} {new Date(a.portfolio.fetchedAt).toLocaleString(en?"en-GB":"zh-CN",{timeZone:"Asia/Shanghai",hour12:false})} {en?"BJT":"北京时间"}</p>}
        {a?.error!=null&&<p role="status" className="ui-risk-note ui-api-warning break-words">{portfolioErrorMessage(a.error,en)}</p>}
       </div>;
     })}

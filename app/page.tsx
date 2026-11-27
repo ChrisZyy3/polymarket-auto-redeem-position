@@ -57,7 +57,6 @@ import { filterPortfolioPositions,type PositionFilter,type PortfolioResponse as 
 import { SummaryCard } from "@/app/components/summary-card";
 import { PositionFilters } from "@/app/components/position-filters";
 import { PortfolioRiskPanel } from "@/app/components/portfolio-risk-panel";
-import { ApiReadStatus } from "@/app/components/api-read-status";
 import { fetchDashboardPortfolio,portfolioErrorMessage } from "@/lib/dashboard-data";
 
 // Structure definition for Dashboard statistics summary
@@ -1240,6 +1239,7 @@ export default function Home() {
         </p>
       )}
 
+      {data?.freshness&&data.freshness.rewardKnownMarkets<data.freshness.rewardTotalMarkets&&<p role="status" className="ui-balance-notice"><AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0"/>{isEnglish?"Some reward eligibility is unknown. Combined APR excludes unverified rewards.":"部分奖励资格未核实，综合 APR 暂不包含未知奖励。"}</p>}
       {data && data.summary.totalValue===null && <p role="status" className="ui-balance-notice">{isEnglish?"One or more position valuations are missing. Total assets and exposure ratios are unavailable.":"部分仓位估值缺失，持仓市值、资产总额和集中度暂不可用。"}</p>}
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
         <CollapsibleCard cardId="portfolio.performance" title={isEnglish?"Performance":"收益表现"} language={language} summary={(isEnglish?"Yesterday ":"较昨日 ")+formatHistoryChange(portfolioHistory?.metrics.change1d,portfolioHistory?.metrics.balanceChange1d,isEnglish).split("\n")[0]} className="ui-card-performance">
@@ -1300,7 +1300,7 @@ export default function Home() {
         <PortfolioHistoryChart snapshots={portfolioHistory?.snapshots ?? []} language={language} />
       </section>
 
-      {data&&<ApiReadStatus data={data} language={language}/>}
+
       {data&&<PortfolioRiskPanel summary={data.summary} positions={positions} orders={clobSnapshot.orders} ordersReady={clobSnapshot.ready} observedAt={clobSnapshot.observedAt} wallet={loadedPortfolioAddress??""} language={language}/>}
 
       {/* Positions detailed tables container / 仓位细分数据列表 */}

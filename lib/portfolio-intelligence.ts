@@ -1,6 +1,5 @@
 import type { EnrichedPosition } from "./types";
 import type { ClobOrder } from "./browser-clob";
-import type {publicApiHealth} from "./public-api-reader";
 
 export type Exposure = { key: string; label: string; value: number };
 export type PortfolioSummary = {
@@ -10,7 +9,7 @@ export type PortfolioSummary = {
   activeValue: number | null; aprKnownValue: number; costAprKnownValue: number;
   conditionalRemainingProfit: number | null; eventExposures: Exposure[]; marketExposures: Exposure[];
 };
-export type PortfolioResponse = {fetchedAt:string;completedAt?:string;freshness?:{positionsReadCompletedAt:string;rewardKnownMarkets:number;rewardTotalMarkets:number;rewardOldestObservedAt:string|null;rewardCacheHits:number};apiHealth?:ReturnType<typeof publicApiHealth>;summary:PortfolioSummary;positions:EnrichedPosition[]};
+export type PortfolioResponse = {fetchedAt:string;completedAt?:string;freshness?:{positionsReadCompletedAt:string;rewardKnownMarkets:number;rewardTotalMarkets:number;rewardOldestObservedAt:string|null;rewardCacheHits:number};summary:PortfolioSummary;positions:EnrichedPosition[]};
 const validValue = (n:unknown): n is number => typeof n==="number" && Number.isFinite(n) && n>=0;
 const validRate = (n:unknown): n is number => typeof n==="number" && Number.isFinite(n);
 function sumOrNull(values:(number|null)[]):number|null {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCurrentPositions, fetchCashBalance, filterPositionsByMinimumValue,isValidEvmAddress } from '@/lib/polymarket';
-import {PublicApiError,publicApiHealth} from '@/lib/public-api-reader';
+import {PublicApiError} from '@/lib/public-api-reader';
+import {emitReliabilityEvent} from '@/lib/api-reliability-log';
 import { calcApr, isLosing } from '@/lib/apr';
 import type { EnrichedPosition } from '@/lib/types';
 import { holdingRewardForSlug, combinedHoldingApr } from '@/lib/holding-rewards';
@@ -14,6 +15,7 @@ export async function GET(request: NextRequest) {
   const minSize = parseFloat(searchParams.get('minSize') || '0.1');
   const minValue = parseFloat(searchParams.get('minValue') || '1');
   if (!address||!isValidEvmAddress(address)) return NextResponse.json({error:'Invalid wallet address'},{status:400,headers:{'Cache-Control':'no-store'}});
+  const queryStarted=Date.now();
   try {
     // Use the same unfiltered source as the daily portfolio recorder.
     const positionsReadStartedAt=new Date().toISOString();
@@ -53,19 +55,25 @@ export async function GET(request: NextRequest) {
     const positions=filterPositionsByMinimumValue(allEnriched.filter(p=>p.size>=minimumSize),minimumValue);
     const observations=[...rewards.values()],known=observations.filter(r=>r.eligible!==null);
     const times=known.flatMap(r=>r.observedAt?[r.observedAt]:[]).sort();
-    return NextResponse.json({fetchedAt:positionsReadStartedAt,completedAt:new Date().toISOString(),
+    const summary=summarizePortfolio(allEnriched,availableBalance,positions.length);
+    const completedAt=new Date().toISOString();
+    const response=NextResponse.json({fetchedAt:positionsReadStartedAt,completedAt,
       freshness:{positionsReadCompletedAt,rewardKnownMarkets:known.length,rewardTotalMarkets:unique.length,
         rewardOldestObservedAt:times[0]??null,rewardCacheHits:observations.filter(r=>r.source==="cache"||r.source==="shared").length},
-      apiHealth:publicApiHealth(),summary:summarizePortfolio(allEnriched,availableBalance,positions.length),positions},
+      summary,positions},
       {headers:{"Cache-Control":"no-store, max-age=0"}});
+    emitReliabilityEvent({event:"portfolio_query",outcome:availableBalance!==null&&summary.totalValue!==null&&known.length===unique.length?"ok":"partial",status:200,durationMs:Math.max(0,Date.now()-queryStarted),errorKind:null,cashAvailable:availableBalance!==null,valuationComplete:summary.totalValue!==null,rewardKnown:known.length,rewardTotal:unique.length});
+    return response;
   } catch(error) {
     const headers:Record<string,string>={"Cache-Control":"no-store, max-age=0"};
     if(error instanceof PublicApiError){
       const limited=error.status===429;
       if(error.retryAfterMs!==null)headers["Retry-After"]=String(Math.ceil(error.retryAfterMs/1000));
+      emitReliabilityEvent({event:"portfolio_query",outcome:"failed",status:limited?429:503,durationMs:Math.max(0,Date.now()-queryStarted),errorKind:error.kind,cashAvailable:null,valuationComplete:null,rewardKnown:null,rewardTotal:null});
       return NextResponse.json({error:limited?"Polymarket API is rate limited; retry later.":"Polymarket positions unavailable.",
-       kind:error.kind,upstreamStatus:error.status,retryAfterMs:error.retryAfterMs,apiHealth:publicApiHealth()},{status:limited?429:503,headers});
+       kind:error.kind,upstreamStatus:error.status,retryAfterMs:error.retryAfterMs},{status:limited?429:503,headers});
     }
+    emitReliabilityEvent({event:"portfolio_query",outcome:"failed",status:502,durationMs:Math.max(0,Date.now()-queryStarted),errorKind:"invalid-response",cashAvailable:null,valuationComplete:null,rewardKnown:null,rewardTotal:null});
     return NextResponse.json({error:"Polymarket positions unavailable.",kind:"invalid-response"},{status:502,headers});
   }
 }

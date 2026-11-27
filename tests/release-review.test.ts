@@ -31,6 +31,6 @@ test("reviewed UX guards: cancel stale query, stop hidden quote polling and defe
  assert.match(page,/onChange=\{\(e\) => editAddress\(e.target.value\)\}/);
  assert.match(page,/if \(!positionsExpanded\|\|!expandedPositionKey\) return/);
  assert.match(accounts,/list.addresses.slice\(index\+1\)/);assert.match(maturity,/requested.slice\(index\+1\)/);
- assert.match(read("app/components/api-read-status.tsx"),/\{incomplete&&<p role="status"/);
+ assert.match(page,/rewardKnownMarkets<data.freshness.rewardTotalMarkets&&<p role="status"/);
  assert.match(read("app/components/collapsible-card.tsx"),/state.cardId!==cardId/);
 });

@@ -187,3 +187,19 @@ test("contradictory pagination flags fail instead of silently truncating positio
  pages=[{data:[row],pagination:{has_more:false,next_cursor:"next"}}];
  await assert.rejects(fetchCurrentPositions(address),/invalid positions page/);
 });
+
+test("portfolio query telemetry distinguishes partial business data and omits diagnostics payload",async()=>{
+ const originalFetch=globalThis.fetch,info=console.info,env=process.env.VERCEL,venv=process.env.VERCEL_ENV;const logs:string[]=[];
+ try{
+  process.env.VERCEL="1";console.info=(line:unknown)=>{logs.push(String(line));};
+  globalThis.fetch=async(input,init)=>{if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw Error("Gamma fixture unavailable");};
+  // A distinct slug avoids any earlier cache entries.
+  pages=[setup([{...row,event_slug:"uncached-telemetry-fixture"}])];
+  rpcBalanceResponse={result:"0xf4240"};
+  const response=await GET(new NextRequest("http://localhost/api/positions?address="+address));
+  assert.equal(response.status,200);const body=await response.json();assert.equal(body.apiHealth,undefined);assert.equal(body.freshness.rewardKnownMarkets,0);
+  const events=logs.filter(l=>l.startsWith("polyyield.reliability.v1 ")).map(l=>JSON.parse(l.slice("polyyield.reliability.v1 ".length)));
+  const query=events.filter(e=>e.event==="portfolio_query");assert.equal(query.length,1);assert.equal(query[0].outcome,"partial");assert.equal(query[0].status,200);assert.equal(query[0].rewardTotal,1);assert.equal(query[0].rewardKnown,0);
+  assert.doesNotMatch(JSON.stringify(events),/0x052f|uncached-telemetry-fixture|Gamma fixture unavailable/);
+ }finally{globalThis.fetch=originalFetch;console.info=info;if(env===undefined)delete process.env.VERCEL;else process.env.VERCEL=env;if(venv===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=venv;}
+});

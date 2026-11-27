@@ -1,4 +1,5 @@
 import { config } from "./config";
+import {emitReliabilityEvent,safelyLog,type ReliabilitySink} from "./api-reliability-log";
 /** Public server-side GET only. Never use for signing, orders, approvals,
  * cancellation, identity/session credentials or RPC writes. Limits are process-local. */
 export const PUBLIC_API_USER_AGENT="PolyYield/2.9 (public market data)";
@@ -42,7 +43,7 @@ export class PublicApiReader {
  private hosts=new Map<string,Host>();private counters=new Map<PublicEndpoint,Counters>();
  private cache=new Map<string,Cached>();private inflight=new Map<string,Promise<PublicRead>>();
  private started=Date.now();
- constructor(private fetcher:typeof fetch=(input,init)=>fetch(input,init)){}
+ constructor(private fetcher:typeof fetch=(input,init)=>fetch(input,init),private readonly telemetry:ReliabilitySink=()=>{}){}
  private host(origin:string){
   let h=this.hosts.get(origin);if(!h){h={active:0,blockedUntil:0,blockedStatus:429,strikes:0,queue:[]};this.hosts.set(origin,h);}return h;
  }
@@ -77,11 +78,13 @@ export class PublicApiReader {
    this.gate(e,h);const remaining=deadline-Date.now();if(remaining<=0)throw new PublicApiError(e,"timeout");
    const started=Date.now(),controller=new AbortController();s.attempts++;
    let timer:ReturnType<typeof setTimeout>|undefined;
+   let statusSeen:number|null=null,outcome:ReadErrorKind|"json_ok"="network";
    try{
     const work=(async()=>{
      const res=await this.fetcher(url,{method:"GET",headers:{accept:"application/json","user-agent":PUBLIC_API_USER_AGENT},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
      if(controller.signal.aborted)throw new PublicApiError(e,"timeout");
      const status=Number.isInteger(res.status)?res.status:res.ok?200:0;
+     statusSeen=status;
      if(!res.ok){
       const after=parseRetryAfter(res.headers);
       const effective=status===429?this.block(h,after,true):status===503&&after!==null&&after>0?this.block(h,after,false):after;
@@ -94,12 +97,14 @@ export class PublicApiReader {
      return {data,status,observedAt:iso(started)};
     })();
     const timed=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new PublicApiError(e,"timeout"));},remaining);});
-    return await Promise.race([work,timed]);
+    const result=await Promise.race([work,timed]);outcome="json_ok";return result;
    }catch(error){
-    if(error instanceof PublicApiError)throw error;
-    if(controller.signal.aborted)throw new PublicApiError(e,"timeout");
-    throw new PublicApiError(e,"network",null,null,safeCode(error));
-   }finally{if(timer!==undefined)clearTimeout(timer);}
+    const failure=controller.signal.aborted?new PublicApiError(e,"timeout"):error instanceof PublicApiError?error:new PublicApiError(e,"network",null,null,safeCode(error));
+    outcome=failure.kind;throw failure;
+   }finally{
+    if(timer!==undefined)clearTimeout(timer);
+    safelyLog(this.telemetry,{event:"upstream_attempt",endpoint:e,status:statusSeen,outcome,durationMs:Math.max(0,Date.now()-started)});
+   }
   }finally{release();}
  }
  async read<T=unknown>(endpoint:PublicEndpoint,input:URL|string,options:{timeoutMs?:number}={}):Promise<PublicRead<T>>{
@@ -108,14 +113,15 @@ export class PublicApiReader {
   const timeout=options.timeoutMs??15000;if(!Number.isFinite(timeout)||timeout<=0||timeout>30000)throw Error("Invalid public API timeout");
   const start=Date.now(),deadline=start+timeout,s=this.stats(endpoint);s.requests++;
   const cacheable=endpoint==="reward-event"||endpoint==="market-metadata",key=endpoint+":"+url.href;
+  const logRead=(source:ReadSource,result:PublicRead|null,error:PublicApiError|null,status:number|null=null)=>safelyLog(this.telemetry,{event:"public_read",endpoint,source,outcome:error?.kind??"ok",status:error?.status??status,durationMs:Math.max(0,Date.now()-start),ageMs:result?Math.max(0,Date.now()-Date.parse(result.observedAt)):null});
   // Include the requested timeout in the in-flight key to respect each caller's deadline.
   const inflightKey=key+":"+timeout;
   if(cacheable){
    const cached=this.cache.get(key);
-   if(cached&&cached.expiresAt>start){s.cacheHits++;return {...structuredClone(cached.result),source:"cache"} as PublicRead<T>;}
+   if(cached&&cached.expiresAt>start){s.cacheHits++;const result={...structuredClone(cached.result),source:"cache" as const};logRead("cache",result,null);return result as PublicRead<T>;}
    if(cached)this.cache.delete(key);
    const pending=this.inflight.get(inflightKey);
-   if(pending){s.sharedHits++;return {...structuredClone(await pending),source:"shared"} as PublicRead<T>;}
+   if(pending){s.sharedHits++;try{const result={...structuredClone(await pending),source:"shared" as const};logRead("shared",result,null);return result as PublicRead<T>;}catch(error){const failure=error instanceof PublicApiError?error:new PublicApiError(endpoint,"network");logRead("shared",null,failure);throw failure;}}
   }
   const run=(async():Promise<PublicRead>=>{
    try{
@@ -139,11 +145,11 @@ export class PublicApiReader {
       this.cache.set(key,{result:structuredClone(read),expiresAt:Date.parse(read.observedAt)+TTL});
      }}catch{/* optional cache */}
     }
-    return read;
+    logRead("network",read,null,result.status);return read;
    }catch(error){
     const e=error instanceof PublicApiError?error:new PublicApiError(endpoint,"network");
     s.failures++;if(e.kind==="rate_limit")s.rateLimits++;
-    s.lastError=e.kind;s.lastStatus=e.status;s.lastFailureAt=iso(Date.now());s.lastLatencyMs=Date.now()-start;throw e;
+    s.lastError=e.kind;s.lastStatus=e.status;s.lastFailureAt=iso(Date.now());s.lastLatencyMs=Date.now()-start;logRead("network",null,e);throw e;
    }
   })();
   if(cacheable)this.inflight.set(inflightKey,run);
@@ -151,7 +157,7 @@ export class PublicApiReader {
   finally{if(cacheable&&this.inflight.get(inflightKey)===run)this.inflight.delete(inflightKey);}
  }
 }
-const sharedReader=new PublicApiReader();
+const sharedReader=new PublicApiReader(undefined,emitReliabilityEvent);
 export function readPublicJson<T=unknown>(endpoint:PublicEndpoint,url:URL|string,options:{timeoutMs?:number;fetcher?:typeof fetch}={}){
  return (options.fetcher?new PublicApiReader(options.fetcher):sharedReader).read<T>(endpoint,url,{timeoutMs:options.timeoutMs});
 }
