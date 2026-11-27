@@ -567,3 +567,10 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
 .ui-api-health-table { min-width:790px; }
 .ui-api-warning { color:var(--ui-warn); }
 @media(max-width:767px){.ui-api-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }}
+
+/* Release review: readable diagnostics in both themes and narrow viewports. */
+.ui-api-status-grid>div { overflow-wrap:anywhere; }
+.ui-query-error { margin-top:12px; overflow-wrap:anywhere; }
+.ui-query-error>div { min-width:0; }
+.ui-api-health-table td { border-bottom:1px solid var(--ui-line); }
+@media(max-width:767px){.ui-card-header>h2 { flex:1 1 110px; } .ui-card-summary { flex:0 1 auto; max-width:100%; } .ui-api-status-grid { gap:10px; }}

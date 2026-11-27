@@ -78,7 +78,7 @@ export function filterPortfolioPositions(positions:EnrichedPosition[],search:str
       case "soon":return !p.redeemable&&validRate(p.daysToSettle)&&p.daysToSettle>0&&p.daysToSettle<=7;
       case "loss":return !p.redeemable&&validRate(p.cashPnl)&&p.cashPnl<0;
       case "redeemable":return p.redeemable;
-      case "unknown":return !p.redeemable&&(!validRate(p.holdApr)||!validRate(p.daysToSettle)||p.daysToSettle<=0);
+      case "unknown":return !p.redeemable&&(p.holdingRewardEligible===null||!validRate(p.holdApr)||!validRate(p.daysToSettle)||p.daysToSettle<=0);
       default:return true;
     }
   });

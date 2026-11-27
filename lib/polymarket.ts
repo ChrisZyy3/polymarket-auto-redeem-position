@@ -112,10 +112,11 @@ async function fetchPositionPages(userAddress: string, status: "OPEN" | "REDEEMA
     if(cursor!==undefined)url.searchParams.set("cursor",cursor);
     const remaining=deadline-Date.now();
     if(remaining<=0)throw new PublicApiError("positions","timeout");
-    const {data:page}=await readPublicJson<{data:DataApiPosition[];pagination:{next_cursor:string|null}}>("positions",url,{timeoutMs:remaining});
+    const {data:page}=await readPublicJson<{data:DataApiPosition[];pagination:{next_cursor:string|null;has_more?:boolean}}>("positions",url,{timeoutMs:remaining});
     if(!page||typeof page!=="object")throw new Error("Data API v2 returned an invalid positions page");
     if (!Array.isArray(page.data) || !page.pagination ||
-        !(page.pagination.next_cursor === null || typeof page.pagination.next_cursor === "string")) {
+        !(page.pagination.next_cursor === null || typeof page.pagination.next_cursor === "string") ||
+        (page.pagination.has_more!==undefined&&(typeof page.pagination.has_more!=="boolean"||page.pagination.has_more!==(page.pagination.next_cursor!==null)))) {
       throw new Error("Data API v2 returned an invalid positions page");
     }
     for(const row of page.data){

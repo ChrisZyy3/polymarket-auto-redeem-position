@@ -180,3 +180,10 @@ test("wrong wallet, duplicate assets and unavailable size never return partial h
  pages=[setup([row,row])];await assert.rejects(fetchCurrentPositions(address),/duplicate/);
  pages=[setup([{...row,current_size:null}])];await assert.rejects(fetchCurrentPositions(address),/invalid/);
 });
+
+test("contradictory pagination flags fail instead of silently truncating positions",async()=>{
+ pages=[{data:[row],pagination:{has_more:true,next_cursor:null}}];
+ await assert.rejects(fetchCurrentPositions(address),/invalid positions page/);
+ pages=[{data:[row],pagination:{has_more:false,next_cursor:"next"}}];
+ await assert.rejects(fetchCurrentPositions(address),/invalid positions page/);
+});

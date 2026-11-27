@@ -16,6 +16,9 @@ export async function getOrderBook(tokenId:string,options:GetOrderBookOptions={}
  try{
   const result=await readPublicJson("book",url,{timeoutMs});
   if(!isOrderBook(result.data))throw new OrderBookRequestError("invalid-response","book response had an invalid order-book shape");
+  const raw=result.data as OrderBook&{asset_id?:unknown};
+  if(raw.asset_id!==tokenId)throw new OrderBookRequestError("invalid-response","book response asset did not match requested token");
+  if([...raw.bids,...raw.asks].some(level=>!level||typeof level.price!=="string"||typeof level.size!=="string"||!Number.isFinite(Number(level.price))||Number(level.price)<=0||Number(level.price)>=1||!Number.isFinite(Number(level.size))||Number(level.size)<=0))throw new OrderBookRequestError("invalid-response","book response contained invalid price levels");
   return result.data;
  }catch(e){
   if(e instanceof OrderBookRequestError)throw e;

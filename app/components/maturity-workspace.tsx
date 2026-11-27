@@ -9,7 +9,8 @@ import {formatUsd,shortenAddress} from "@/lib/dashboard-format";
 import {summarizeMaturity,type MaturitySnapshot} from "@/lib/portfolio-maturity";
 import type {NativePnlSeries} from "@/lib/native-pnl";
 import type {MaturityResponse} from "@/lib/maturity-response";
-type Result={address:string;data:MaturityResponse|null;error?:string};
+import {PortfolioRequestError,portfolioErrorMessage,retryAfterMs} from "@/lib/dashboard-data";
+type Result={address:string;data:MaturityResponse|null;error?:unknown;skipped?:boolean};
 type Load={key:string;loading:boolean;results:Result[]};
 const validAddress=(v:string)=>/^0x[0-9a-f]{40}$/i.test(v);
 export function MaturityWorkspace({addresses,initialAddress}:{addresses:string[];initialAddress:string|null}){
@@ -42,17 +43,20 @@ export function MaturityWorkspace({addresses,initialAddress}:{addresses:string[]
   setLoad({key,loading:true,results:[]});
   async function run(){
    const observed:Result[]=[];
-   for(const address of requested){
+   for(const [index,address] of requested.entries()){
     if(controller.signal.aborted)return;
     try{
-     const response=await fetch("/api/portfolio-maturity?address="+encodeURIComponent(address),{cache:"no-store",signal:controller.signal});
-     if(!response.ok)throw Error("HTTP "+response.status);
-     const data=await response.json() as MaturityResponse;
+     const response=await fetch("/api/portfolio-maturity?address="+encodeURIComponent(address),{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])});
+     const data=await response.json().catch(()=>null) as MaturityResponse|null;
+     if(!response.ok)throw new PortfolioRequestError(response.status,retryAfterMs(response,data));
+     if(!data)throw Error("Invalid response");
      if(data.address!==address||!Array.isArray(data.issues)||(data.portfolio&&(data.portfolio.address!==address||!Array.isArray(data.portfolio.rows)))||(data.pnl&&(data.pnl.address!==address||!Array.isArray(data.pnl.points))))throw Error("Invalid account scope");
      observed.push({address,data});
+     if(data.rateLimited||(data.retryAfterMs??0)>0){for(const skipped of requested.slice(index+1))observed.push({address:skipped,data:null,skipped:true});break;}
     }catch(e){
      if(controller.signal.aborted)return;
-     observed.push({address,data:null,error:e instanceof Error?e.message:"Unavailable"});
+     observed.push({address,data:null,error:e});
+     if(e instanceof PortfolioRequestError&&(e.status===429||(e.retryAfterMs??0)>0)){for(const skipped of requested.slice(index+1))observed.push({address:skipped,data:null,skipped:true});break;}
     }
     if(!controller.signal.aborted){setLoad({key,loading:true,results:[...observed]});setClock(Date.now());}
    }
@@ -71,7 +75,7 @@ export function MaturityWorkspace({addresses,initialAddress}:{addresses:string[]
    {requested.length===0&&<p className="ui-balance-notice" role="status">{en?"No tracked wallets are configured.":"未能读取预设钱包，请从单钱包 Dashboard 进入。"}</p>}
    {requested.length>0&&<div className="ui-maturity-account-status mt-3">{requested.map(a=>{
     const result=results.find(r=>r.address===a),data=result?.data;
-    return <div key={a} className="ui-account-item"><a href={"/?address="+encodeURIComponent(a)} title={a} className="font-mono text-xs underline underline-offset-2">{shortenAddress(a)}</a><p className="ui-risk-note mt-1">{en?"Positions":"持仓"}：{data?.portfolio?(en?"Ready":"成功"):result?(en?"Unavailable":"不可用"):"…"} · P/L：{data?.pnl?.points.length?(en?"Ready":"成功"):result?(en?"Unavailable":"不可用"):"…"}</p>{data?.portfolio?.cash===null&&<p className="ui-risk-note">{en?"Cash unavailable":"现金不可用"}</p>}{result?.error&&<p className="ui-risk-note">{result.error}</p>}</div>;
+    return <div key={a} className="ui-account-item"><a href={"/?address="+encodeURIComponent(a)} title={a} className="font-mono text-xs underline underline-offset-2">{shortenAddress(a)}</a><p className="ui-risk-note mt-1">{en?"Positions":"持仓"}：{data?.portfolio?(en?"Ready":"成功"):result?(en?"Unavailable":"不可用"):"…"} · P/L：{data?.pnl?.points.length?(en?"Ready":"成功"):result?(en?"Unavailable":"不可用"):"…"}</p>{data?.portfolio?.cash===null&&<p className="ui-risk-note">{en?"Cash unavailable":"现金不可用"}</p>}{result?.error!=null&&<p className="ui-risk-note ui-api-warning">{portfolioErrorMessage(result.error,en)}</p>}{result?.skipped&&<p className="ui-risk-note ui-api-warning">{en?"Deferred due to API cooldown":"API 冷却，已暂停查询"}</p>}{data&&(data.rateLimited||(data.retryAfterMs??0)>0)&&<p className="ui-risk-note ui-api-warning">{portfolioErrorMessage(new PortfolioRequestError(data.rateLimited?429:503,data.retryAfterMs??null),en)}</p>}</div>;
    })}</div>}
    {!complete&&!loading&&requested.length>0&&<p role="status" className="ui-balance-notice">{en?"At least one portfolio failed; combined maturity totals are unavailable. Individual verified rows remain visible.":"至少一个账户持仓读取失败，组合期限总额暂不可用；仍可查看成功读取的仓位。"}</p>}
    {oldest!==null&&latest!==null&&<p className="ui-risk-note mt-3">{en?"Position retrieval window":"持仓读取时间"}：{timestamp(oldest)}{oldest!==latest?" → "+timestamp(latest):""} {en?"BJT":"北京时间"} · {en?"Sequential snapshots, not atomic":"顺序查询，非同一原子快照"}</p>}
