@@ -203,3 +203,17 @@ test("portfolio query telemetry distinguishes partial business data and omits di
   assert.doesNotMatch(JSON.stringify(events),/0x052f|uncached-telemetry-fixture|Gamma fixture unavailable/);
  }finally{globalThis.fetch=originalFetch;console.info=info;if(env===undefined)delete process.env.VERCEL;else process.env.VERCEL=env;if(venv===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=venv;}
 });
+
+test("portfolio 429 is logged as a failed query and preserves the retry hint",async()=>{
+ const original=globalThis.fetch,info=console.info,env=process.env.VERCEL;const logs:string[]=[];
+ try{
+  process.env.VERCEL="1";console.info=(line:unknown)=>{logs.push(String(line));};
+  globalThis.fetch=async()=>new Response("",{status:429,headers:{"Retry-After":"60"}});
+  const response=await GET(new NextRequest("http://localhost/api/positions?address="+address));
+  assert.equal(response.status,429);assert.ok(Number(response.headers.get("Retry-After"))>=60);
+  const body=await response.json();assert.equal(body.apiHealth,undefined);
+  const events=logs.filter(l=>l.startsWith("polyyield.reliability.v1 ")).map(l=>JSON.parse(l.slice("polyyield.reliability.v1 ".length)));
+  assert.equal(events.filter(e=>e.event==="upstream_attempt"&&e.status===429).length,1);
+  const q=events.filter(e=>e.event==="portfolio_query");assert.equal(q.length,1);assert.equal(q[0].outcome,"failed");assert.equal(q[0].status,429);assert.equal(q[0].errorKind,"rate_limit");
+ }finally{globalThis.fetch=original;console.info=info;if(env===undefined)delete process.env.VERCEL;else process.env.VERCEL=env;}
+});

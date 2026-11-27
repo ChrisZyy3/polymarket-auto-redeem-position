@@ -8,7 +8,8 @@ const title="Fixture market A: a deliberately long question about a hypothetical
 const position=(wallet)=>({proxyWallet:wallet,asset:wallet===A?"123":"456",conditionId:"0x"+"a".repeat(64),size:100,avgPrice:.9,initialValue:90,currentValue:95,cashPnl:5,percentPnl:5.55,totalBought:100,realizedPnl:0,percentRealizedPnl:0,curPrice:.95,redeemable:false,mergeable:false,title:wallet===A?title:"Fixture market B",slug:"fixture",icon:"",eventSlug:"fixture",outcome:"No",outcomeIndex:1,oppositeOutcome:"Yes",oppositeAsset:"789",endDate:new Date(Date.now()+5*86400000).toISOString().slice(0,10),negativeRisk:false,holdRoi:1/.95-1,costRoi:1/.9-1,holdApr:.12,markApr:.12,holdingRewardApr:0,holdingRewardEligible:null,costApr:.2,daysToSettle:5,status:"good",expectedProfit:5,markApy:.13});
 const portfolio=(wallet,unknownReward=true)=>{
  const p=position(wallet),stamp=new Date().toISOString(),cash=wallet===A?5:15;
- return {fetchedAt:stamp,completedAt:stamp,freshness:{positionsReadCompletedAt:stamp,rewardKnownMarkets:unknownReward?0:1,rewardTotalMarkets:1,rewardOldestObservedAt:null,rewardCacheHits:0},
+ p.holdingRewardEligible=unknownReward?null:false;
+ return {fetchedAt:stamp,completedAt:stamp,freshness:{positionsReadCompletedAt:stamp,rewardKnownMarkets:unknownReward?0:1,rewardTotalMarkets:1,rewardOldestObservedAt:unknownReward?null:stamp,rewardCacheHits:0},
  summary:{totalPositions:1,visiblePositions:1,totalValue:95,totalBalance:95+cash,availableBalance:cash,balanceStatus:"ok",avgHoldApr:.12,avgCostApr:.2,activeValue:95,aprKnownValue:95,costAprKnownValue:95,conditionalRemainingProfit:5,eventExposures:[{key:"fixture",label:"fixture",value:95}],marketExposures:[{key:p.conditionId,label:p.title,value:95}]},positions:[p]};
 };
 const browser=await chromium.launch({headless:true});
@@ -58,13 +59,13 @@ try{
   const collapse=page.getByRole("button",{name:"收起 资产概览",exact:true});
   await collapse.click();
   await page.getByRole("button",{name:"展开 资产概览",exact:true}).waitFor();
-  await layout(viewport.width>=768?4:2);
   await page.getByRole("button",{name:"深色主题",exact:true}).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
   await page.reload();await kpis("$100.00");
   await page.getByRole("button",{name:"展开 资产概览",exact:true}).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
   await page.getByRole("button",{name:"展开 资产概览",exact:true}).click();
+  await layout(viewport.width>=768?4:2);
   await page.getByRole("button",{name:"浅色主题",exact:true}).click();
   const search=page.getByRole("textbox",{name:"搜索仓位",exact:true});
   await search.fill("nonexistent fixture");
