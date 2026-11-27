@@ -17,7 +17,7 @@ const wait=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 try{
  for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
   const context=await browser.newContext({viewport,colorScheme:"light"});
-  await context.addInitScript(()=>{localStorage.setItem("polymarket-dashboard-language","zh");localStorage.setItem("poly:dashboard:theme:v1","light");});
+  await context.addInitScript(()=>{if(!localStorage.getItem("polymarket-dashboard-language"))localStorage.setItem("polymarket-dashboard-language","zh");if(!localStorage.getItem("poly:dashboard:theme:v1"))localStorage.setItem("poly:dashboard:theme:v1","light");});
   const page=await context.newPage(),errors=[],requests=[];
   page.on("pageerror",error=>errors.push(error.message));
   let mode="single",delayA=false;

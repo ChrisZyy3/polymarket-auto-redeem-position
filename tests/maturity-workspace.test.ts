@@ -6,7 +6,7 @@ test("maturity workspace is read-only, scope-aware, and suppresses partial total
  assert.match(main,/complete\?summarizeMaturity/);
  assert.match(main,/load.key===key\?load.results/);
  assert.match(main,/controller.abort\(\)/);
- assert.match(main,/for\(const address of requested\)/);
+ assert.match(main,/for\(const \[index,address\] of requested\.entries\(\)\)/);
  assert.match(main,/data.address!==address/);
  assert.match(main,/7 \/ 14 \/ 30天卡片为累计区间/);
  assert.doesNotMatch(main,/createSafeSellClient|client\.post\(|client\.sign\(|cancelOrder|useWalletClient/);

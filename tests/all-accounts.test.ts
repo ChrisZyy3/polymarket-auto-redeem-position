@@ -16,7 +16,7 @@ test("aggregate history only uses common Beijing days and latest per account",()
 test("All Accounts never exposes signing or partial aggregate totals",()=>{
  const page=readFileSync("app/accounts/page.tsx","utf8");
  assert.match(page,/complete\?aggregatePortfolios/);
- assert.match(page,/for\(const address of list.addresses\)/);
+ assert.match(page,/for\(const \[index,address\] of list\.addresses\.entries\(\)\)/);
  assert.match(page,/p.proxyWallet.toLowerCase\(\)\+":"\+p.asset/);
  assert.doesNotMatch(page,/ManualSellReview|BrowserClobPanel|createSafeSellClient|client\.sign\(|client\.post\(/);
  const main=readFileSync("app/page.tsx","utf8");
