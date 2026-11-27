@@ -1,4 +1,5 @@
 import { apyFromRoi } from "./yield-math";
+import {readPublicJson,type ReadSource} from "./public-api-reader";
 // Conservative holding reward eligibility. Gamma's market flag is authoritative
 // for eligibility; the published 3.25% rate is configurable (not guaranteed).
 export const HOLDING_REWARD_APR = 0.0325;
@@ -24,16 +25,12 @@ export function rewardEligibility(payload: unknown, conditionId?: string): boole
   if (verdicts.includes(false)) return false;
   return null;
 }
-export async function holdingRewardForSlug(slug: string, fetcher: typeof fetch = fetch, annualRate = HOLDING_REWARD_APR, conditionId?: string): Promise<{eligible:boolean|null;apr:number}> {
+export async function holdingRewardForSlug(slug:string,fetcher?:typeof fetch,annualRate=HOLDING_REWARD_APR,conditionId?:string):Promise<{eligible:boolean|null;apr:number;observedAt?:string;source?:ReadSource}> {
   if (!/^[a-zA-Z0-9_-]{1,180}$/.test(String(slug || ""))) return {eligible:null,apr:0};
   try {
-    const response = await fetcher(GAMMA + "/events/slug/" + encodeURIComponent(slug), {
-      headers:{accept:"application/json"},
-      signal:AbortSignal.timeout(7500)
-    });
-    if (!response.ok) return {eligible:null,apr:0};
-    const eligible = rewardEligibility(await response.json(), conditionId);
-    return {eligible,apr: eligible === true ? annualRate : 0};
+    const result=await readPublicJson("reward-event",GAMMA+"/events/slug/"+encodeURIComponent(slug),{fetcher,timeoutMs:7500});
+    const eligible=rewardEligibility(result.data,conditionId);
+    return {eligible,apr:eligible===true?annualRate:0,observedAt:result.observedAt,source:result.source};
   } catch {
     return {eligible:null,apr:0};
   }

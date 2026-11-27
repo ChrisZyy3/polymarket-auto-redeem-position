@@ -9,8 +9,9 @@ export async function GET(request:NextRequest){
  const headers={"Cache-Control":"no-store, max-age=0"};
  if(!isValidEvmAddress(address))return NextResponse.json({error:"Invalid wallet address"},{status:400,headers});
  const portfolioRequest=async()=>{
+  const observedAt=new Date().toISOString();
   const [positions,cash]=await Promise.all([fetchCurrentPositions(address,0),fetchCashBalance(address).catch(()=>null)]);
-  return makeMaturitySnapshot(address,positions,cash);
+  return makeMaturitySnapshot(address,positions,cash,observedAt);
  };
  const [portfolio,pnl]=await Promise.allSettled([portfolioRequest(),fetchNativePnl(address)]);
  const result:MaturityResponse={address:address.toLowerCase(),portfolio:portfolio.status==="fulfilled"?portfolio.value:null,pnl:pnl.status==="fulfilled"?pnl.value:null,issues:[]};

@@ -98,7 +98,7 @@ test("invalid pages and repeated cursors fail instead of returning partial portf
 test("the reported route returns 200 on v2 even when Gamma is unavailable", async () => {
   pages = [setup([row, { ...row, token_id: "dust", current_value: 0.99 }])];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error("Gamma unavailable"); };
+  globalThis.fetch = async (input,init) => { if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw new Error("Gamma unavailable"); };
   try {
     const response = await GET(new NextRequest(`http://localhost/api/positions?address=${address}&aprThreshold=12&minValue=1`));
     assert.equal(response.status, 200);
@@ -122,7 +122,7 @@ test("the reported route returns 200 on v2 even when Gamma is unavailable", asyn
 
 test("cash RPC failure is unknown rather than zero, without losing position metrics", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error("Gamma unavailable"); };
+  globalThis.fetch = async (input,init) => { if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);throw new Error("Gamma unavailable"); };
   try {
     for (const failure of [{error:{code:-32000,message:"RPC unavailable"}},{result:"0x"},{result:null}]) {
       pages = [setup([row])];
@@ -155,7 +155,8 @@ test("same-event markets receive independent holding reward flags and share one 
   const originalFetch=globalThis.fetch;
   let gammaReads=0;
   pages=[setup([row,{...row,token_id:"789",condition_id:"0xdef"}])];
-  globalThis.fetch=async()=>{
+  globalThis.fetch=async(input,init)=>{
+    if(String(input).startsWith(config.polymarketDataApiBaseUrl))return originalFetch(input,init);
     gammaReads++;
     return Response.json({markets:[{conditionId:"0xabc",holdingRewardsEnabled:true},{conditionId:"0xdef",holdingRewardsEnabled:false}]});
   };
@@ -164,6 +165,9 @@ test("same-event markets receive independent holding reward flags and share one 
     const body=await response.json();
     assert.equal(response.status,200);
     assert.equal(gammaReads,1);
+    assert.equal(body.freshness.rewardKnownMarkets,2);
+    assert.equal(body.freshness.rewardCacheHits,1);
+    assert.ok(Date.parse(body.fetchedAt)<=Date.parse(body.completedAt));
     assert.equal(body.positions[0].holdingRewardEligible,true);
     assert.equal(body.positions[1].holdingRewardEligible,false);
     assert.equal(body.positions[1].holdingRewardApr,0);
