@@ -11,7 +11,7 @@ export const DAILY_DIGEST_HOUR = 8; // Asia/Shanghai never observes DST.
 export function digestDate(ms) { return dateKey(ms); }
 export function digestWindow(ms) {
   const shifted = new Date(ms + 8*3600*1000);
-  return shifted.getUTCHours() === DAILY_DIGEST_HOUR;
+  return shifted.getUTCHours() >= DAILY_DIGEST_HOUR;
 }
 function valueOf(p) {
   if (valid(p.currentValue) && Number(p.currentValue)>=0)
@@ -93,7 +93,9 @@ export function walletBalanceAmount(balance) {
   const m=/^([0-9][0-9,]*\.[0-9]{2}) pUSD$/.exec(balance);
   return m?Number(m[1].replace(/,/g,"")):null;
 }
-export function composeDailyDigest(day, wallets) {
+export function composeDailyDigest(day, wallets, observedAtMs) {
+  const beijing = new Date(observedAtMs + 8*3600*1000).toISOString();
+  const catchUp = Number(beijing.slice(11,13)) > DAILY_DIGEST_HOUR;
   const knownBalances=wallets.map(w=>walletBalanceAmount(w.balance));
   const completeBalances=knownBalances.every(v=>v!==null);
   const completePositions=wallets.every(w=>!w.snapshot.openValueIncomplete);
@@ -105,7 +107,7 @@ export function composeDailyDigest(day, wallets) {
   const gross=wallets.reduce((n,w)=>n+w.snapshot.openGrossPnl,0);
   const lines=[
     "### 📊 Polymarket · 三钱包资产日报",
-    "**日期：** "+day+"（北京时间 08:00 左右）",
+    "**日期：** "+day+"（北京时间 "+beijing.slice(11,16)+(catchUp?" 补发":" 汇总")+"）",
     "",
     "#### 💰 资产概况",
     "- **链上 pUSD**："+(completeBalances?dollar(free):"部分钱包余额暂不可用"),
@@ -159,7 +161,7 @@ export async function enqueueDigest(storage, day, item, now){
   const state=await storage.get("monitor") || {
     user:"DailyDigest",pending:[],audit:{},checkpoint:now,startedAt:now
   };
-  if(state.lastDailyDate===day)return {ok:true,queued:false};
+  if(typeof state.lastDailyDate==="string" && state.lastDailyDate>=day)return {ok:true,queued:false};
   state.pending??=[];
   state.pending.push(item);
   state.lastDailyDate=day;

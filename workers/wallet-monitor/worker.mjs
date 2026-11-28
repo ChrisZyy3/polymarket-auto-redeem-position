@@ -55,6 +55,10 @@ export class WalletMonitor {
     if(url.pathname==="/digest-enqueue" && request.method==="POST"){
       try{
         const body=await request.json();
+        // The balance lookups may finish after midnight even if the tick began
+        // before it. This guard belongs at the point that persists the outbox.
+        if(body.day!==digestDate(Date.now()))
+          return Response.json({ok:true,queued:false,skipped:"outside_window"});
         const queued=await enqueueDigest(this.ctx.storage,body.day,body.item,body.now);
         if(queued.queued){
           // All writes happen before the push. Alarm retries deferred messages.
@@ -311,16 +315,17 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
   return r.json();
 }
 
-export async function runDailyDigest(env, fetcher=fetch, ms=Date.now()) {
+export async function runDailyDigest(env, fetcher=fetch, ms=Date.now(), observedAtMs=ms) {
   if(String(env.DAILY_REPORT_ENABLED??"true")!=="true")
     return {skipped:"disabled"};
   if(!digestWindow(ms))return {skipped:"outside_window"};
-  const day=digestDate(ms),now=Math.floor(ms/1000);
+  const day=digestDate(ms),now=Math.floor(observedAtMs/1000);
+  if(digestDate(observedAtMs)!==day)return {skipped:"outside_window"};
   const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_daily_digest_v1"));
   const statusResp=await coordinator.fetch("https://internal/digest-state");
   if(!statusResp.ok)throw Error("Daily digest coordinator unavailable");
   const status=await statusResp.json();
-  if(status.date===day)return {skipped:"already_queued",day};
+  if(typeof status.date==="string" && status.date>=day)return {skipped:"already_queued",day};
   const rows=await Promise.all(walletAddresses(env).map(async wallet=>{
     const response=await instance(env,wallet).fetch(
       "https://internal/digest-snapshot?wallet="+wallet,{method:"GET"});
@@ -335,7 +340,7 @@ export async function runDailyDigest(env, fetcher=fetch, ms=Date.now()) {
   await Promise.all(rows.map(async row=>{
     row.balance=await walletPusdBalance(fetcher,row.wallet);
   }));
-  const item=composeDailyDigest(day,rows);
+  const item=composeDailyDigest(day,rows,observedAtMs);
   const done=await coordinator.fetch("https://internal/digest-enqueue",{
     method:"POST",
     headers:{"content-type":"application/json"},
@@ -367,12 +372,14 @@ export default {
         const failed = result.wallets.filter(r => !r.ok).map(r => r.wallet);
         throw new Error("Wallet monitor poll failed for: " + failed.join(", "));
       }
-      // Existing five-minute Cron doubles as the Beijing 08:00 daily scheduler.
+      // Reuse the existing five-minute polls for same-day digest catch-up.
       // A singleton coordinator DO makes every tick safely idempotent.
       try {
-        await runDailyDigest(env,fetch,Number.isFinite(_event?.scheduledTime) ? _event.scheduledTime : Date.now());
+        const observedAtMs=Date.now();
+        await runDailyDigest(env,fetch,Number.isFinite(_event?.scheduledTime)
+          ? _event.scheduledTime : observedAtMs, observedAtMs);
       } catch {
-        // The next five-minute tick within the 08:00 hour will retry.
+        // Retry on a later tick of the same Beijing day.
         // Never fail healthy wallet polling because of a digest/RPC outage.
         console.error("wallet_daily_digest_deferred",JSON.stringify({
           at:Math.floor(Date.now()/1000),reason:"snapshot_or_provider_unavailable"
