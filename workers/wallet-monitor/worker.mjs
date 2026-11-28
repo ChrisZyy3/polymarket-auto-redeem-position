@@ -55,6 +55,10 @@ export class WalletMonitor {
     if(url.pathname==="/digest-enqueue" && request.method==="POST"){
       try{
         const body=await request.json();
+        // The balance lookups may finish after midnight even if the tick began
+        // before it. This guard belongs at the point that persists the outbox.
+        if(body.day!==digestDate(Date.now()))
+          return Response.json({ok:true,queued:false,skipped:"outside_window"});
         const queued=await enqueueDigest(this.ctx.storage,body.day,body.item,body.now);
         if(queued.queued){
           // All writes happen before the push. Alarm retries deferred messages.

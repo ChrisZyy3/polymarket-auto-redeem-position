@@ -268,6 +268,12 @@ let staleBlocked=false;
 try{await runDailyDigest(staleEnv,rpc,dayMs)}catch{staleBlocked=true}
 assert(staleBlocked,"stale wallet state blocks misleading daily report");
 const object=new WalletMonitor({storage},{});
+const lateQueue=await object.fetch(new Request("https://internal/digest-enqueue",{
+  method:"POST",body:JSON.stringify({day:"2026-10-24",item:report,now})
+}));
+assert(lateQueue.status===200&&(await lateQueue.json()).skipped==="outside_window"&&
+  database.get("monitor").lastDailyDate===undefined,
+  "the queue rejects yesterday’s report if balance lookups run past midnight");
 const snapResponse=await object.fetch(
   new Request("https://internal/digest-snapshot?wallet="+walletA));
 assert(snapResponse.status===200&&(await snapResponse.json()).snapshot.openCount===1,
