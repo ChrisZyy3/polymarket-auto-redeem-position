@@ -29,15 +29,15 @@ assert(walletBalanceAmount("1,234.56 pUSD")===1234.56&&
   walletBalanceAmount("暂时无法获取")===null,"known balances parsed, missing never zero");
 const ms=Date.parse("2026-10-24T00:00:00Z");
 assert(digestWindow(ms)&&digestDate(ms)==="2026-10-24"&&
-  !digestWindow(ms-5*60_000)&&!digestWindow(ms+60*60_000),
-  "daily window maps Beijing 08:00 to UTC 00:00");
-assert(!digestWindow(Date.parse("2026-10-24T01:00:00Z")),
-  "former Beijing 09:00 window no longer sends a digest");
+  !digestWindow(ms-5*60_000)&&digestWindow(ms+60*60_000),
+  "daily window opens at Beijing 08:00 and continues after 09:00");
+assert(digestWindow(ms+16*3600_000-1)&&!digestWindow(ms+16*3600_000),
+  "daily catch-up stops at Beijing midnight");
 const report=composeDailyDigest("2026-10-24",[
   {label:"ChrisZyy",balance:"100.00 pUSD",snapshot:aggregate},
   {label:"RealChris",balance:"200.00 pUSD",snapshot:summarizeWalletPositions([],now)},
   {label:"PigsWallet",balance:"300.00 pUSD",snapshot:summarizeWalletPositions([],now)}
-]);
+],ms);
 assert(report.title.includes("DAILY")&&report.skipBalanceFooter &&
   report.desp.includes("745.00")&&report.desp.includes("155.00")===false&&
   report.desp.includes("待赎回预计金额")&&
@@ -47,7 +47,7 @@ assert(report.title.includes("DAILY")&&report.skipBalanceFooter &&
 const reportWithMissing=composeDailyDigest("2026-10-24",[
   {label:"ChrisZyy",balance:null,snapshot:aggregate},
   {label:"RealChris",balance:"0.00 pUSD",snapshot:summarizeWalletPositions([],now)}
-]);
+],ms);
 assert(reportWithMissing.desp.includes("暂不能完整估算") &&
   !reportWithMissing.desp.includes("估算资产合计**：**$"),"missing cash never invented");
 const snapshotRows=[{snapshot:aggregate,lastSuccessAt:now}];
@@ -67,6 +67,9 @@ assert(!(await enqueueDigest(digestStorage,"2026-10-24",report,now+300)).queued&
 assert((await enqueueDigest(digestStorage,"2026-10-25",report,now+86400)).queued&&
   dailyMap.get("monitor").pending.length===2,
   "next day may enqueue again");
+assert(!(await enqueueDigest(digestStorage,"2026-10-24",report,now+86401)).queued&&
+  dailyMap.get("monitor").pending.length===2,
+  "out-of-order prior date cannot overwrite a newer daily marker");
 
 // Redeem reminder: no old-position spam; six-hour delay and 24h cooldown.
 const settle= {...ready,asset:"r2",currentValue:90,size:90,curPrice:1};
@@ -187,9 +190,10 @@ assert(notifications.length===1,"same redeemed activity never sends twice");
 // Simulate internal Cloudflare DO routing without any external pushes.
 const labels=[walletA,walletB,walletC];
 const simMap=new Map();
-const last=now-240;
+let last=now-240;
+let snapshotReads=0, rpcReads=0;
 let queuedCount=0;
-const summary=summarizeWalletPositions([market,ready],last);
+let summary=summarizeWalletPositions([market,ready],last);
 const simulation={
   idFromName:name=>name,
   get:id=>({
@@ -210,26 +214,48 @@ const simulation={
         throw Error("Unexpected digest coordinator path");
       }
       assert(labels.includes(id),"only configured wallets queried");
-      if(pathname==="/digest-snapshot")
+      if(pathname==="/digest-snapshot"){
+        snapshotReads++;
         return Response.json({ok:true,snapshot:summary,lastSuccessAt:last});
+      }
       throw Error("Unexpected wallet digest route");
     }
   })
 };
 const digestEnv={WALLET_ADDRESSES:labels.join(","),MONITOR:simulation,
   DAILY_REPORT_ENABLED:"true"};
-const rpc=async()=>({ok:true,json:async()=>({result:"0x0"})});
+const rpc=async(url)=>{
+  assert(!String(url).includes("polymarket"),"digest never fetches live positions");
+  rpcReads++;
+  return {ok:true,json:async()=>({result:"0x0"})};
+};
 const dayMs=Date.parse("2026-10-24T00:00:00Z");
 const processed=await runDailyDigest(digestEnv,rpc,dayMs);
 assert(processed.queued&&queuedCount===1&&
   simMap.get("item").skipBalanceFooter&&
   simMap.get("item").desp.includes("RealChris"),
   "real daily orchestration aggregates three wallets into one account-aware report");
-const duplicate=await runDailyDigest(digestEnv,rpc,dayMs+5*60_000);
-assert(duplicate.skipped==="already_queued"&&queuedCount===1,
+const regularRpcReads=rpcReads;
+const duplicate=await runDailyDigest(digestEnv,rpc,dayMs+8*3600_000);
+assert(duplicate.skipped==="already_queued"&&queuedCount===1&&snapshotReads===3&&rpcReads===regularRpcReads,
   "five-minute Cron retries never duplicate a daily report");
 assert((await runDailyDigest(digestEnv,rpc,dayMs-5*60_000)).skipped==="outside_window",
-  "outside 08:00 Beijing no reports");
+  "before 08:00 Beijing no reports");
+assert((await runDailyDigest(digestEnv,rpc,dayMs+16*3600_000-60_000,dayMs+16*3600_000)).skipped==="outside_window",
+  "a late Cron arriving on the next Beijing date never creates yesterday’s digest");
+simMap.clear();
+const lateMs=Date.parse("2026-10-24T07:30:00Z");
+let blocked=false;
+try{await runDailyDigest(digestEnv,rpc,lateMs)}catch{blocked=true}
+assert(blocked&&queuedCount===1&&rpcReads===regularRpcReads,
+  "afternoon catch-up waits for fresh positions without making external requests");
+last=lateMs/1000-120;
+summary=summarizeWalletPositions([market,ready],last);
+assert((await runDailyDigest(digestEnv,rpc,lateMs)).queued&&queuedCount===2&&
+  simMap.get("item").desp.includes("北京时间 15:30 补发")&&rpcReads===2*regularRpcReads,
+  "first fresh afternoon snapshot queues one labeled report with normal balance lookups");
+assert((await runDailyDigest(digestEnv,rpc,lateMs+300_000)).skipped==="already_queued"&&queuedCount===2&&rpcReads===2*regularRpcReads,
+  "next catch-up tick does not repeat the report or the balance lookups");
 const staleEnv={...digestEnv,MONITOR:{
   idFromName:n=>n,
   get:id=>({fetch:async(url)=>{
