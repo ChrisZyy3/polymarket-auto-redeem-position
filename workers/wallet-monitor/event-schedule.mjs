@@ -29,10 +29,10 @@ export function marketScanDue(state,now){
 export function activitySuccessPatch(state,now){
   return {lastActivitySuccessAt:now,eventActivitySuccesses:
     (fresh(state?.lastActivitySuccessAt,now,ACTIVITY_STALE)?Number(state.eventActivitySuccesses||0):0)+1,
-    eventActivityFailures:0};
+    eventActivityFailures:0,eventActivityNextAllowedAt:null};
 }
 export function eventHealth(state,now){
-  const activity=fresh(state?.lastActivitySuccessAt,now,ACTIVITY_STALE)&&!state?.eventActivityFailures;
+  const activity=fresh(state?.lastActivitySuccessAt,now,ACTIVITY_STALE)&&Number(state?.eventActivityFailures||0)<3;
   const required=morningAnchor(now-DIGEST_GRACE);
   const position=Array.isArray(state?.eventHoldings)&&validTime(state?.lastSuccessAt)&&
     state.lastSuccessAt>=required&&state.lastSuccessAt<=now+60&&

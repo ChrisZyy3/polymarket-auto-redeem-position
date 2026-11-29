@@ -2,7 +2,7 @@ const CLOB_BOOK_URL = "https://clob.polymarket.com/book";
 const SETTLEMENT_TIME_ZONE = "America/New_York";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const STATE_BASIS = "combined-apr-holding-v4";
-import { rewardMapForPositions } from "./holding-rewards.mjs";
+import { rewardMapForPositions, rewardPositionKey } from "./holding-rewards.mjs";
 
 const DEFAULTS = {
   thresholdPct: 10,
@@ -181,7 +181,7 @@ export async function inspectLowApy(positions, previous, now, fetcher=fetch, con
     const prior = priorTokens[id] || null;
     const markApyPct = markApy * 100;
     const markAprPct = markApr * 100;
-    const reward = rewardMap.get(p.eventSlug) ?? {eligible:null,apr:0};
+    const reward = rewardMap.get(rewardPositionKey(p)) ?? {eligible:null,apr:0};
     // Unknown reward eligibility must never be silently represented as confirmed 0.
     // Defer yield alerts until eligibility can be verified.
     if (reward.eligible===null) {

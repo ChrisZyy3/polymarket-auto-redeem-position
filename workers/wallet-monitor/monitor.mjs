@@ -186,6 +186,7 @@ export function auditSnapshot(state) {
     lastActivitySuccessAt: state?.lastActivitySuccessAt ?? a.lastActivitySuccessAt ?? null,
     eventActivitySuccesses:state?.eventActivitySuccesses??0,
     eventActivityFailures:state?.eventActivityFailures??0,
+    eventActivityNextAllowedAt:state?.eventActivityNextAllowedAt??null,
     marketLastSuccessAt:state?.marketLastSuccessAt??null,
     positionRefreshNeededAt:state?.positionRefreshNeededAt??null,
     lastPositionQueryMode: a.lastPositionQueryMode ?? null,
@@ -505,6 +506,12 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const eventMode=eventDrivenEnabled(env);
   let prefetchedActivity=null,marketScan=null,refreshReason=null;
   if(eventMode&&state){
+    if(Number(state.eventActivityNextAllowedAt)>now){
+      const sent=await deliverPending(storage,env,fetcher,now,"activity_backoff");
+      auditLog("wallet_activity_deferred",user,{at:now,nextAllowedAt:state.eventActivityNextAllowedAt});
+      return {initialized:false,paused:true,activitySynced:false,lastSuccessAt:state.lastSuccessAt,
+        pending:sent.pending,...auditSnapshot(state),eventHealth:eventHealth(state,now)};
+    }
     const since=Math.max(state.startedAt,Number(state.activityCheckpoint??state.checkpoint)-OVERLAP);
     try{prefetchedActivity=await primaryV2Activity(fetcher,user,since);}
     catch(error){
@@ -512,9 +519,16 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       // or truncated feed. Pending notifications still have their own outbox.
       state.eventActivityFailures=Number(state.eventActivityFailures||0)+1;
       state.eventActivitySuccesses=0;
+      const delay=Number(error?.retryAfterMs);
+      if(error?.status===429||Number.isFinite(delay)&&delay>0){
+        // Independent activity cooldown; never reset the positions limiter.
+        const wait=Math.max(5*60,Number.isFinite(delay)&&delay>0?Math.ceil(delay/1000):0);
+        state.eventActivityNextAllowedAt=now+wait;
+      }
       await storage.put("monitor",state);
       const sent=await deliverPending(storage,env,fetcher,now,"activity_failure");
-      auditLog("wallet_activity_failure",user,{at:now,status:error?.status??null,failures:state.eventActivityFailures});
+      auditLog("wallet_activity_failure",user,{at:now,status:error?.status??null,failures:state.eventActivityFailures,
+        nextAllowedAt:state.eventActivityNextAllowedAt??null});
       return {initialized:false,paused:true,activitySynced:false,lastSuccessAt:state.lastSuccessAt,
         pending:sent.pending,...auditSnapshot(state),eventHealth:eventHealth(state,now)};
     }

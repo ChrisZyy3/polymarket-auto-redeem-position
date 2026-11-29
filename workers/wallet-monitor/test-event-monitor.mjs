@@ -23,6 +23,9 @@ assert.equal(marketScanDue({...baseline,marketLastAttemptAt:now},now+900),true);
 assert.equal(marketScanDue({...baseline,positionRefreshNeededAt:now},now+900),false);
 assert.deepEqual(eventHealth({...baseline,lastActivitySuccessAt:now+3600,marketLastSuccessAt:now+3600},now+3600),{activity:true,position:true,market:true});
 assert.equal(eventHealth(baseline,now+86400+1800).position,false);
+assert.equal(eventHealth({...baseline,eventActivityFailures:1},now+300).activity,true);
+assert.equal(eventHealth({...baseline,eventActivityFailures:3},now+300).activity,false);
+assert.equal(eventHealth({...baseline,lastActivitySuccessAt:now},now+1201).activity,false);
 assert.equal(eventHealth({...baseline,positionRefreshNeededAt:now},now+1201).position,false);
 assert.equal(eventHealthSummary([{ok:true,initialized:true,eventHealth:{activity:true,position:true,market:false}}]).ok,false);
 assert.equal(closedNeedsConfirmation([token],[],now,now+1),true);
@@ -56,15 +59,15 @@ const v2pos=(size=100,redeemable=false,price=.98)=>({token_id:token,condition_id
   current_value:size*price,avg_price:.9,entry_cost_usdc:size*.9,redeemable,title:"fixture",outcome:"Yes",event_slug:"fixture",end_date:"2026-12-31"});
 positions=[v2pos()];
 const envelope=data=>({data,pagination:{has_more:false,next_cursor:null}});
-let actFailure=false,gammaClosed=false;
+let actFailure=false,activityLimited=false,gammaClosed=false,markPrices=["0.91","0.09"];
 const fetcher=async(input,init={})=>{
   const u=new URL(input);
   if(u.hostname==="polymarket-position-dashboard.vercel.app"){counts.positions++;
     if(limit)return Response.json({code:"rate_limit"},{status:429,headers:{"retry-after":"120"}});
     return Response.json(envelope(positions),{headers:{"x-position-reader":"vercel-v1","x-position-observed-at":new Date().toISOString()}});}
-  if(u.pathname==="/v2/activity"){counts.activity++;if(actFailure)throw Error("fixture unavailable");return Response.json(envelope(activity));}
+  if(u.pathname==="/v2/activity"){counts.activity++;if(activityLimited)return Response.json({code:"rate_limit"},{status:429,headers:{"retry-after":"900"}});if(actFailure)throw Error("fixture unavailable");return Response.json(envelope(activity));}
   if(u.hostname==="gamma-api.polymarket.com"){counts.gamma++;return Response.json(gammaClosed?
-    (u.searchParams.get("closed")==="true"?[market(true)]:[]):[market()]);}
+    (u.searchParams.get("closed")==="true"?[market(true)]:[]):[market(false,markPrices)]);}
   if(u.hostname.endsWith(".push.ft07.com")){counts.push++;return Response.json({code:0});}
   if(u.hostname==="data-api.polymarket.com")return Response.json(envelope([]));
   return Response.json({result:"0x0"});
@@ -103,4 +106,25 @@ positions=[v2pos(105,true,1)];await poll(storage,env,fetcher,now+6000,wallet);
 assert.equal(db.get("monitor").positions[token].status,"redeemable");
 assert.equal(counts.positions,4);
 assert.equal(db.get("monitor").eventHoldings.length,0);
+// Verify a true daily refresh occurs even without activities, and stops after
+// a completed report; price/quantity state must remain separate.
+const beforeDaily=counts.positions;
+await poll(storage,env,fetcher,now+86400,wallet,{dailyPending:true});
+assert.equal(counts.positions,beforeDaily+1);
+await poll(storage,env,fetcher,now+86400+300,wallet,{dailyPending:false});
+await poll(storage,env,fetcher,now+86400+1800,wallet,{dailyPending:false});
+assert.equal(counts.positions,beforeDaily+1);
+activityLimited=true;
+const activityCheckpoint=db.get("monitor").activityCheckpoint;
+await poll(storage,env,fetcher,now+86400+2100,wallet);
+assert.equal(db.get("monitor").activityCheckpoint,activityCheckpoint);
+assert.ok(db.get("monitor").eventActivityNextAllowedAt>=now+86400+3000);
+const attempts=counts.activity;
+await poll(storage,env,fetcher,now+86400+2400,wallet);
+assert.equal(counts.activity,attempts,"activity Retry-After persists across ticks");
+activityLimited=false;
+await poll(storage,env,fetcher,now+86400+3000,wallet);
+assert.equal(db.get("monitor").eventActivityNextAllowedAt,null);
+assert.equal(db.get("monitor").activityCheckpoint,now+86400+3000);
+// No settlement should be sent for market-only or malformed prices.
 console.log("Passed V3.1 daily/event schedule, activity checkpoint, market identity, settlement confirmation and split health");
