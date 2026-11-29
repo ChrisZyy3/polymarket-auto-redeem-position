@@ -377,7 +377,7 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
   const seen={...(state.seen||{})},fresh=[];
   for(const item of activity){
     const key=activityKey(item);
-    if(Object.hasOwn(seen,key)||num(item.timestamp)<state.startedAt)continue;
+    if(Object.hasOwn(seen,key)||num(item.timestamp)<(eventMode?since:state.startedAt))continue;
     if(legacy?.has(cutoverIdentity(item))){
       seen[key]=num(item.timestamp);
       continue;
@@ -534,7 +534,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     }
     const legacy=state.dataApiPrimary!=="v2"?legacyActivityIdentities(state.seen):null;
     const newActivity=prefetchedActivity.some(a=>["TRADE","REDEEM"].includes(a.type)&&
-      num(a.timestamp)>=state.startedAt&&!Object.hasOwn(state.seen||{},activityKey(a))&&!legacy?.has(cutoverIdentity(a)));
+      num(a.timestamp)>=since&&!Object.hasOwn(state.seen||{},activityKey(a))&&!legacy?.has(cutoverIdentity(a)));
     if(newActivity){
       state.positionRefreshNeededAt=state.positionRefreshNeededAt||now;
       state.positionRefreshNotBefore=0;
@@ -663,7 +663,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const seen = { ...state.seen };
   for (const a of activity) {
     const key = activityKey(a);
-    if (seen[key] !== undefined || num(a.timestamp) < state.startedAt) continue;
+    if (seen[key] !== undefined || num(a.timestamp) < (eventMode?since:state.startedAt)) continue;
     // Suppress old v1 activities already notified before the API cutover.
     // Stable tx/token/side/timestamp/size match survives fee/amount rounding.
     if (legacyIdentities?.has(cutoverIdentity(a))) {
