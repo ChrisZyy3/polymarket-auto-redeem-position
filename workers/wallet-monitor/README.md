@@ -326,3 +326,5 @@ Cloudflare keeps the five-minute Cron, Durable Objects, alert deduplication and 
 - Runtime uses existing Vercel auth and DO bindings; no new secrets/resources, no order submission. Set EVENT_DRIVEN_MONITOR_ENABLED=false to restore V3.0 while preserving shared limiter and checkpoint state. No automatic provider fallback.
 
 Activity Retry-After is persisted independently of wallet positions. A transient activity failure does not mark a still-fresh feed unhealthy until three failures or the 20-minute age limit. Holding-reward eligibility is matched to each condition, even when multiple held outcomes share one event slug; each slug is read once per APR check.
+
+Worker outbound requests use redirect:manual, explicitly rejecting 3xx. The Workers Fetch API does not implement redirect:error; do not use it in Worker modules. The Vercel Node runtime has its separate read policy.

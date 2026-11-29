@@ -36,12 +36,13 @@ assert.equal(validDailySnapshots([{snapshot:snap,lastSuccessAt:now,positionRefre
 assert.equal(validDailySnapshots([{snapshot:snap,lastSuccessAt:now}],now+86400,90000,true),false);
 const market=(closed=false,prices=["0.91","0.09"])=>({conditionId:condition,closed,clobTokenIds:JSON.stringify([token,token2]),outcomePrices:JSON.stringify(prices)});
 let queryCount=0;
-const read=await readHeldMarkets([p],async input=>{queryCount++;const u=new URL(input);assert.equal(u.searchParams.get("condition_ids"),condition);assert.equal(u.searchParams.get("closed"),"false");return Response.json([market()]);});
+const read=await readHeldMarkets([p],async (input,init)=>{queryCount++;assert.equal(init.redirect,"manual");const u=new URL(input);assert.equal(u.searchParams.get("condition_ids"),condition);assert.equal(u.searchParams.get("closed"),"false");return Response.json([market()]);});
 assert.equal(queryCount,1);assert.equal(read.positions[0].curPrice,.91);assert.equal(read.positions[0].size,100);
 assert.equal(read.positions[0].currentValue,91);assert.equal(p.curPrice,.98);
 const closed=await readHeldMarkets([p],async input=>Response.json(new URL(input).searchParams.get("closed")==="true"?[market(true)]:[]));
 assert.deepEqual(closed.closed,[token]);assert.equal(closed.positions.length,0);
 await assert.rejects(readHeldMarkets([p],async()=>Response.json([])),/Incomplete market coverage/);
+await assert.rejects(readHeldMarkets([p],async()=>new Response(null,{status:302,headers:{location:"https://example.com"}})),/Gamma HTTP 302/);
 await assert.rejects(readHeldMarkets([p],async()=>Response.json([market(false,["", "1"])])),/Unverified market outcome prices/);
 await assert.rejects(readHeldMarkets([{...p,asset:"777"}],async()=>Response.json([market()])),/Held token not found/);
 const split=healthTransition(null,[{wallet,initialized:true,lastSuccessAt:now,eventActivitySuccesses:3,eventHealth:{activity:true,position:true,market:true}}],now+3600);

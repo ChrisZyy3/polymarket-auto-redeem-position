@@ -22,14 +22,18 @@ export function positionReaderFetch(env, fetcher) {
     try {
       response=await fetcher(READER,{
         method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+token},
-        body:JSON.stringify({user,...(cursor?{cursor}:{})}),redirect:"error",signal:init.signal
+        body:JSON.stringify({user,...(cursor?{cursor}:{})}),redirect:"manual",signal:init.signal
       });
     }catch(error){
-      console.info("position_reader_vercel",JSON.stringify({status:null,elapsedMs:Date.now()-started}));
+      const type=error instanceof TypeError?"TypeError":error?.name==="AbortError"||error?.name==="TimeoutError"?"timeout":"network";
+      console.info("position_reader_vercel",JSON.stringify({status:null,elapsedMs:Date.now()-started,type}));
       throw error;
     }
     console.info("position_reader_vercel",JSON.stringify({status:response.status,elapsedMs:Date.now()-started,
       reader:response.headers?.get("x-position-reader")==="vercel-v1"}));
+    // Cloudflare Workers supports manual/follow, not redirect:"error".
+    // Do not follow any 3xx with the Bearer credential; fail the read closed.
+    if(response.status>=300&&response.status<400)throw Error("Position reader redirect refused");
     if(response.ok){
       const age=Date.now()-Date.parse(response.headers?.get("x-position-observed-at")||"");
       if(response.headers?.get("x-position-reader")!=="vercel-v1" || !Number.isFinite(age) || age < -5000 || age > 60000)

@@ -26,7 +26,9 @@ export async function readHeldMarkets(holdings,fetcher=fetch){
     const url=new URL("https://gamma-api.polymarket.com/markets");
     url.searchParams.set("limit",String(batch.length));url.searchParams.set("closed",String(closed));
     for(const id of batch)url.searchParams.append("condition_ids",id);
-    const r=await fetcher(url.href,{headers:{accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(8000)});
+    const r=await fetcher(url.href,{headers:{accept:"application/json"},redirect:"manual",signal:AbortSignal.timeout(8000)});
+    // Workers cannot construct a redirect:"error" request. Manual mode
+    // prevents following redirects; any non-2xx is rejected below.
     if(!r.ok){const e=Error("Gamma HTTP "+r.status);e.status=r.status;e.retryAfterMs=retryAfterMs(r.headers);throw e;}
     const payload=await r.json();
     if(!Array.isArray(payload)||payload.length>batch.length)throw Error("Incomplete or oversized market result");
