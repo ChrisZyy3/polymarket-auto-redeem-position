@@ -24,11 +24,20 @@ export async function holdingRewardForSlug(slug,fetcher=fetch,annualRate=HOLDING
     return {eligible,apr:eligible===true?annualRate:0};
   }catch{return {eligible:null,apr:0};}
 }
+export const rewardPositionKey=p=>JSON.stringify([p?.eventSlug??"",String(p?.conditionId??"").toLowerCase()]);
 export async function rewardMapForPositions(positions,fetcher=fetch,annualRate=HOLDING_REWARD_APR) {
   const slugs=[...new Set((positions||[]).map(p=>p.eventSlug).filter(Boolean))];
-  const results=await Promise.all(slugs.map(async slug=>{
-    const p=positions.find(item=>item.eventSlug===slug);
-    return [slug,await holdingRewardForSlug(slug,fetcher,annualRate,p?.conditionId)];
+  const payloads=new Map(await Promise.all(slugs.map(async slug=>{
+    if(!/^[a-zA-Z0-9_-]{1,180}$/.test(String(slug)))return [slug,null];
+    try{
+      const r=await fetcher(ROOT+"/events/slug/"+encodeURIComponent(slug),{
+        headers:{accept:"application/json"},signal:AbortSignal.timeout(7500)
+      });
+      return [slug,r.ok?await r.json():null];
+    }catch{return [slug,null];}
+  })));
+  return new Map((positions||[]).map(p=>{
+    const eligible=rewardEligibility(payloads.get(p.eventSlug),p.conditionId);
+    return [rewardPositionKey(p),{eligible,apr:eligible===true?annualRate:0}];
   }));
-  return new Map(results);
 }

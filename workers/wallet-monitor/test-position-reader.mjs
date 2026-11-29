@@ -8,6 +8,7 @@ const upstream=async(input,init)=>{
   reads++;
   assert.equal(input,"https://polymarket-position-dashboard.vercel.app/api/internal/monitor-positions");
   assert.equal(init.method,"POST");
+  assert.equal(init.redirect,"manual","Workers-compatible redirect mode");
   assert.equal(init.headers.authorization,"Bearer "+token);
   assert.equal(JSON.parse(init.body).user,wallet);
   return Response.json({data:[],pagination:{has_more:false,next_cursor:null}},
@@ -36,3 +37,10 @@ const limited=positionCircuitUpdate(first.state,"429",1001,{retryAfterMs:900000,
 assert.equal(positionCircuitGate(limited,1900,()=>0,true).allowed,false);
 assert.equal(positionCircuitGate(limited,1901,()=>0,true).reason,"recovery_probe");
 console.log("Passed hybrid reader authentication, freshness, no fallback, and paced circuit");
+
+let redirects=0;
+await assert.rejects(primaryV2Positions(positionReaderFetch(env,async(input,init)=>{
+  redirects++;assert.equal(init.redirect,"manual");
+  return new Response(null,{status:302,headers:{location:"https://example.com/untrusted"}});
+}),wallet,{retries:0}));
+assert.equal(redirects,1,"never follow or retry redirect with authentication");

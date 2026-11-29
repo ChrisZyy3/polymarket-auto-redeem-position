@@ -3,6 +3,7 @@ import { walletPusdBalance } from "./notification.mjs";
 import { digestDate, digestWindow, composeDailyDigest,
   validDailySnapshots, enqueueDigest } from "./asset-digest.mjs";
 import { healthSummary, HEALTH_STALE_SECONDS } from "./health.mjs";
+import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-schedule.mjs";
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
 
@@ -173,6 +174,7 @@ export class WalletMonitor {
       const s = await this.ctx.storage.get("monitor");
       return Response.json({ ok: true, initialized: Boolean(s),
         lastSuccessAt: s?.lastSuccessAt ?? null,
+        ...(eventDrivenEnabled(this.env)?{eventHealth:eventHealth(s,Math.floor(Date.now()/1000))}:{}),
         // Internal-only scheduling hint. Public /health still returns only aggregate status.
         lastPositionAttemptAt: Math.max(Number(s?.lastSuccessAt)||0,
           Number(s?.audit?.lastPollFailureAt)||0) });
@@ -181,7 +183,8 @@ export class WalletMonitor {
       const state=await this.ctx.storage.get("monitor");
       return Response.json({ok:Boolean(state?.dailySnapshot),
         lastSuccessAt:state?.lastSuccessAt??null,
-        snapshot:state?.dailySnapshot??null});
+        snapshot:state?.dailySnapshot??null,
+        ...(eventDrivenEnabled(this.env)?{positionRefreshNeededAt:state?.positionRefreshNeededAt??null}:{})});
     }
     if (url.pathname === "/auto-sell-plans" && request.method === "GET") {
       const saved=await this.ctx.storage.get("monitor");
@@ -209,7 +212,8 @@ export class WalletMonitor {
     if (url.pathname !== "/poll") return new Response("Not found", { status: 404 });
     // Each wallet has its own DO and checkpoint; overlapping invocations coalesce.
     if (!this.running) {
-      this.running = poll(this.ctx.storage, this.env, fetch, undefined, wallet)
+      this.running = poll(this.ctx.storage, this.env, fetch, undefined, wallet,
+        {dailyPending:url.searchParams.get("dailyPending")==="true"})
         .finally(() => { this.running = null; });
     }
     try {
@@ -262,10 +266,21 @@ export function orderWalletPolls(wallets, health, tickMs=Date.now()) {
 }
 async function runAll(env, route, tickMs=Date.now()) {
   const wallets = walletAddresses(env);
+  let dailyPending=false;
+  if(route==="poll"&&eventDrivenEnabled(env)&&String(env.DAILY_REPORT_ENABLED??"true")==="true"&&digestWindow(tickMs)){
+    // Only local coordinator state; no upstream call. A missing state permits
+    // catch-up, while an already queued daily report stops scheduled refreshes.
+    dailyPending=true;
+    try{
+      const r=await env.MONITOR.get(env.MONITOR.idFromName("_system_daily_digest_v1")).fetch("https://internal/digest-state");
+      if(r.ok){const s=await r.json();dailyPending=!(typeof s.date==="string"&&s.date>=digestDate(tickMs));}
+    }catch{}
+  }
   const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
-        "https://internal/" + requestedRoute + "?wallet=" + wallet,
+        "https://internal/" + requestedRoute + "?wallet=" + wallet +
+          (requestedRoute==="poll"&&dailyPending?"&dailyPending=true":""),
         { method: ["status","health","auto-sell-plans"].includes(requestedRoute) ? "GET" : "POST" }
       );
       const body = await response.json();
@@ -318,6 +333,8 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
     positionsStale:row.positionsStale===true,
     activitySynced:row.activitySynced===true,
     lastActivitySuccessAt:row.lastActivitySuccessAt??null,
+    ...(eventDrivenEnabled(env)?{eventHealth:row.eventHealth??{activity:false,position:false,market:false},
+      eventActivitySuccesses:row.eventActivitySuccesses??0}:{}),
     lastPollTraceId:row.lastPollTraceId??null,
     lastPollRetryAfterSeconds:row.lastPollRetryAfterSeconds??null,
     nextAllowedPollAt:row.nextAllowedPollAt??null
@@ -349,7 +366,7 @@ export async function runDailyDigest(env, fetcher=fetch, ms=Date.now(), observed
     const row=await response.json();
     return {...row,label:walletLabel(wallet),balance:null,wallet};
   }));
-  if(!validDailySnapshots(rows,now))
+  if(!validDailySnapshots(rows,now,20*60,eventDrivenEnabled(env)))
     throw Error("Daily digest wallet data incomplete or stale; retry next five-minute tick");
   // Balances do NOT determine whether the report is sent. A failed RPC shows
   // unavailable, never a fabricated zero.
@@ -412,7 +429,7 @@ export default {
     if (request.method === "GET" && path === "/health") {
       try {
         const result = await runAll(env, "health");
-        const publicHealth = healthSummary(result.wallets);
+        const publicHealth = eventDrivenEnabled(env)?eventHealthSummary(result.wallets):healthSummary(result.wallets);
         return Response.json(publicHealth, {
           status: publicHealth.ok ? 200 : 503,
           headers: { "cache-control": "no-store" }

@@ -151,3 +151,19 @@ const unavailable=await inspectLowApy([position],null,now,async()=>{throw Error(
 });
 assert.equal(unavailable.raised.length,0,"unknown eligibility must not imply confirmed zero reward");
 console.log("combined-apr tests passed");
+
+// Two conditions in the same event must not share an eligibility flag.
+let sameEventRequests=0;
+const sameEvent=await inspectLowApy([
+  {...position,asset:"91",conditionId:"condition-one"},
+  {...position,asset:"92",conditionId:"condition-two"},
+],null,now,async url=>{
+  if(String(url).includes("gamma-api.polymarket.com")){
+    sameEventRequests++;
+    return Response.json({markets:[{conditionId:"condition-one",holdingRewardsEnabled:true},{conditionId:"condition-two",holdingRewardsEnabled:false}]});
+  }
+  return Response.json({bids:[{price:"0.98",size:"1000"}]});
+});
+assert.equal(sameEventRequests,1);
+assert.equal(sameEvent.state.tokens["91"].holdingRewardAprPct,3.25);
+assert.equal(sameEvent.state.tokens["92"].holdingRewardAprPct,0);
