@@ -12,6 +12,7 @@ const normalize=(state)=>({
   probeLeaseUntil:Math.max(0,Number(state?.probeLeaseUntil)||0),
   last429At:Math.max(0,Number(state?.last429At)||0),
   lastSuccessAt:Math.max(0,Number(state?.lastSuccessAt)||0),
+  recoveryUntil:Math.max(0,Number(state?.recoveryUntil)||0),
   lastEndpoint:"/v2/positions"
 });
 const randomJitter=(random,span)=>Math.floor(Math.max(0,Math.min(0.99999,Number(random())||0))*span);
@@ -24,8 +25,9 @@ export function positionCircuitGate(previous,now,random=Math.random){
   // Once the first recovery probe succeeds, do not immediately query the
   // remaining wallets in the same tick. Healthy periods keep the normal cadence.
   const cooldownUntil=state.lastSuccessAt+RECOVERY_POSITION_SPACING_SECONDS;
-  if(state.last429At>0 && now-state.last429At<RECENT_429_SECONDS &&
-      state.lastSuccessAt>=state.last429At && now<cooldownUntil)
+  // Recovery window starts with the successful probe, not the original 429:
+  // even a one-hour Retry-After must not allow a fresh burst on recovery.
+  if(state.consecutive429===0 && now<state.recoveryUntil && now<cooldownUntil)
     return {allowed:false,state,reason:"recovery_cooldown",nextAllowedAt:cooldownUntil};
   if(state.consecutive429>0){
     const until=now+45; // One probe globally; never multiple concurrent recovery probes.
@@ -39,7 +41,8 @@ export function positionCircuitUpdate(previous,event,now,{
   if(!Number.isFinite(now)||now<=0)throw new Error("Invalid position circuit timestamp");
   const state=normalize(previous);
   if(event==="ok") return {...state,consecutive429:0,blockedUntil:0,
-    probeLeaseUntil:0,lastSuccessAt:now};
+    probeLeaseUntil:0,lastSuccessAt:now,
+    recoveryUntil:state.consecutive429>0 ? now+RECENT_429_SECONDS : state.recoveryUntil};
   if(event==="other")return {...state,probeLeaseUntil:0};
   if(event!=="429")throw new Error("Unsupported circuit event");
   const consecutive429=Math.min(20,state.consecutive429+1);

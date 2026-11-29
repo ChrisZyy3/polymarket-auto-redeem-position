@@ -25,7 +25,14 @@ assert.equal(reset.consecutive429,0);
 assert.equal(positionCircuitGate(reset,5522).allowed,false);
 assert.equal(positionCircuitGate(reset,5522).reason,"recovery_cooldown");
 assert.equal(positionCircuitGate(reset,5761).allowed,true);
-assert.equal(positionCircuitGate({...reset,last429At:100,lastSuccessAt:7000},7001).allowed,true);
+assert.equal(reset.recoveryUntil,9121);
+const subsequent=positionCircuitUpdate(reset,"ok",5761);
+assert.equal(subsequent.recoveryUntil,9121,"normal successes never extend the recovery window");
+assert.equal(positionCircuitGate(subsequent,5762).allowed,false);
+assert.equal(positionCircuitGate(subsequent,6001).allowed,true);
+assert.equal(positionCircuitGate({...subsequent,lastSuccessAt:9000},9121).allowed,true,
+  "normal polling resumes when recovery window expires");
+assert.equal(positionCircuitGate(null,7001).allowed,true);
 const fairRows=[{wallet:"a",ok:true,lastPositionAttemptAt:30},
   {wallet:"b",ok:true,lastPositionAttemptAt:10},{wallet:"c",ok:true,lastPositionAttemptAt:20}];
 assert.deepEqual(orderWalletPolls(["a","b","c"],fairRows,0),["b","c","a"]);
