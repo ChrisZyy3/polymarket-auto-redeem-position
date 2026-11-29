@@ -29,7 +29,11 @@ export function healthTransition(previous, rows, now, overrides={}) {
     return {state:old,event:null,affected:[],skipped:"duplicate"};
   if (!list.length) return {state:{...old,lastTick:now},event:null,affected:[],skipped:"no-wallets"};
 
+  const split=list.some(row=>row.eventHealth);
+  const componentHealthy=row=>row.initialized===true&&row.eventHealth?.activity===true&&
+    row.eventHealth?.position===true&&row.eventHealth?.market===true;
   const degraded = list.filter(row=>{
+    if(split)return !componentHealthy(row);
     if (!row.initialized) return false;
     const failures=Number(row.consecutivePollFailures||0);
     if(failures<=0)return false;
@@ -41,7 +45,9 @@ export function healthTransition(previous, rows, now, overrides={}) {
     return failures>=conf.otherFailures;
   });
 
-  const allStable=list.every(row=>row.initialized===true &&
+  const allStable=split?list.every(row=>componentHealthy(row)&&
+    Number(row.eventActivitySuccesses||0)>=conf.recoverSuccesses):
+    list.every(row=>row.initialized===true &&
     Number(row.consecutivePollSuccesses||0)>=conf.recoverSuccesses &&
     valid(row.lastSuccessAt) &&
     now-Number(row.lastSuccessAt)<=conf.healthyMaxAgeSeconds);
@@ -101,6 +107,16 @@ export function healthNotification(event, affected, now, lastState={}) {
   ];
   for(const row of list){
     const wallet=clampText(row.label || row.wallet);
+    if(row.eventHealth){
+      const state=row.eventHealth;
+      body.push("#### "+wallet,
+        "- 成交活动："+(state.activity?"正常":"异常或过期"),
+        "- 每日/按需持仓："+(state.position?"正常":"未完成或待确认"),
+        "- 市场行情："+(state.market?"正常":"异常或过期"),
+        "- 最后成交同步："+timestamp(row.lastActivitySuccessAt),
+        "- 最后真实持仓："+timestamp(row.lastSuccessAt),"");
+      continue;
+    }
     if(event==="warning"){
       const failures=Number(row.consecutivePollFailures||0);
       const age=elapsed(now,Number(row.lastSuccessAt));
@@ -128,7 +144,9 @@ export function healthNotification(event, affected, now, lastState={}) {
         " 次成功；最新成功 "+timestamp(row.lastSuccessAt));
     }
   }
-  body.push(event==="warning"
+  body.push(list.some(row=>row.eventHealth)
+    ? (event==="warning"?"> 各数据流独立恢复；缺失数据不作为零持仓、价格或结算依据。":"> 成交、每日/按需持仓及行情健康度恢复；不代表市场无投资风险。")
+    : event==="warning"
     ? "> 仅数据同步受到影响，不代表仓位异常；轮询继续按 Retry-After 退避，失败期间不会推进活动检查点。"
     : "> 所有监控钱包已连续成功 3 次。活动数据会从保留的检查点补查；仍应以实际链上交易及结算为准。");
   return {

@@ -81,11 +81,12 @@ export function summarizeWalletPositions(positions, checkedAt) {
     result[key]=Number(result[key].toFixed(6));
   return result;
 }
-export function validDailySnapshots(rows, now, staleSeconds=20*60){
+export function validDailySnapshots(rows, now, staleSeconds=20*60, requireMorning=false){
   return Array.isArray(rows)&&rows.length>0&&rows.every(row=>
     row && row.snapshot && row.lastSuccessAt &&
     now-row.lastSuccessAt>=-60 && now-row.lastSuccessAt<=staleSeconds &&
-    row.snapshot.checkedAt===row.lastSuccessAt
+    row.snapshot.checkedAt===row.lastSuccessAt&&
+    (!requireMorning||(row.lastSuccessAt>=Math.floor(now/86400)*86400&&!row.positionRefreshNeededAt))
   );
 }
 export function walletBalanceAmount(balance) {
@@ -124,6 +125,7 @@ export function composeDailyDigest(day, wallets, observedAtMs) {
   for(const w of wallets){
     const p=w.snapshot;
     lines.push("---","#### 💼 "+label(w.label),
+      ...(valid(p.checkedAt)?["- 持仓快照（北京时间）："+new Date(p.checkedAt*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})]:[]),
       "- 链上 pUSD："+(w.balance??"暂时无法获取"),
       "- 未结算："+p.openCount+" 个选项 · 市值 "+
         (p.openValueIncomplete?"部分数据缺失":dollar(p.openValue)),

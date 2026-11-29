@@ -56,7 +56,7 @@ export function inspectPriceRisk(positions,previous,now,config={}){
   raised.sort((a,b)=>a.relativePct-b.relativePct);
   return {trackers:next,raised};
 }
-export function priceRiskMessage(walletLabel,raised,now){
+export function priceRiskMessage(walletLabel,raised,now,source="data_api",holdingAt=null){
   if(!raised?.length)return null;
   const time=new Date(now*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"});
   const lines=[
@@ -80,7 +80,9 @@ export function priceRiskMessage(walletLabel,raised,now){
   }
   if(raised.length>6)lines.push("另有 "+(raised.length-6)+" 个选项触发，已折叠。","");
   lines.push(
-    "> 价格来自 Data API 的 curPrice，可能滞后，未必是能以该价格卖出的报价。",
+    source==="gamma"
+      ? "> 参考价来自 Gamma outcomePrices；份数及成本为最近钱包实际快照（"+new Date(Number(holdingAt)*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})+"），不代表实时余额或可成交报价。"
+      : "> 价格来自 Data API 的 curPrice，可能滞后，未必是能以该价格卖出的报价。",
     "> 仅为价格阈值提醒，不代表预测结果概率、清算信号或交易建议。",
     "> 每个结果选项的风险告警至少间隔 24 小时。");
   const first=raised[0];

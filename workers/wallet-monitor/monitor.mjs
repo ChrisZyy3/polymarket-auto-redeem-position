@@ -7,6 +7,9 @@ import { drainOutbox } from "./outbox.mjs";
 import { dataApiJson } from "./data-client.mjs";
 import { beforePositionQuery, afterPositionQuery } from "./position-circuit.mjs";
 import { hybridPositionReaderEnabled, positionReaderFetch } from "./position-reader.mjs";
+import { eventDrivenEnabled, fullSnapshotDue, marketScanDue, activitySuccessPatch,
+  eventHealth, closedNeedsConfirmation, cacheHoldings, MARKET_INTERVAL } from "./event-schedule.mjs";
+import { readHeldMarkets } from "./market-observer.mjs";
 import { primaryV2Positions, primaryV2Activity,
   legacyActivityIdentities, cutoverIdentity } from "./data-api-v2-primary.mjs";
 import { compareV2Positions } from "./v2-shadow.mjs";
@@ -180,7 +183,11 @@ export function auditSnapshot(state) {
     lastPollErrorCode: a.lastPollErrorCode ?? null,
     lastPollRetryAfterSeconds: a.lastPollRetryAfterSeconds ?? null,
     nextAllowedPollAt: a.nextAllowedPollAt ?? null,
-    lastActivitySuccessAt: a.lastActivitySuccessAt ?? state?.lastActivitySuccessAt ?? null,
+    lastActivitySuccessAt: state?.lastActivitySuccessAt ?? a.lastActivitySuccessAt ?? null,
+    eventActivitySuccesses:state?.eventActivitySuccesses??0,
+    eventActivityFailures:state?.eventActivityFailures??0,
+    marketLastSuccessAt:state?.marketLastSuccessAt??null,
+    positionRefreshNeededAt:state?.positionRefreshNeededAt??null,
     lastPositionQueryMode: a.lastPositionQueryMode ?? null,
     healthAlarmActive: a.healthAlarmActive ?? false,
     shadowV2LastAttemptAt: a.shadowV2LastAttemptAt ?? null,
@@ -356,13 +363,14 @@ export async function auditV2Shadow(storage, env, fetcher, user, v1Positions, no
 // still be fetched independently. This updates only activity dedupe and outbox;
 // neither the full position checkpoint nor any settlement/risk APR baselines
 // are advanced using stale holdings.
-export async function pollActivityOnly(storage,env,fetcher,now,user,positionError=null,reason=null){
+export async function pollActivityOnly(storage,env,fetcher,now,user,positionError=null,reason=null,activityOverride=null,marketScan=null){
   const state=await storage.get("monitor");
   if(!state)return {initialized:false,paused:true,positionsStale:true,
     activitySynced:false,lastSuccessAt:null};
   const since=Math.max(state.startedAt,
     Number(state.activityCheckpoint??state.checkpoint)-OVERLAP);
-  const activity=await primaryV2Activity(fetcher,user,since);
+  const activity=activityOverride??await primaryV2Activity(fetcher,user,since);
+  const eventMode=eventDrivenEnabled(env);
   const legacy=state.dataApiPrimary!=="v2"?
     legacyActivityIdentities(state.seen):null;
   const seen={...(state.seen||{})},fresh=[];
@@ -380,8 +388,8 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
     .filter(item=>shouldNotifyActivity(item,Number(env.MIN_ACTIVITY_ALERT_USD??0)))
     .map(item=>tradeAlert(item,item,[
         "预计结束：暂无可靠持仓快照",
-        reason==="scheduled_spacing"
-          ?"当前该选项总持仓：等待下一次计划持仓刷新"
+        ["scheduled_spacing","event_idle","reconcile_wait"].includes(reason)
+          ?"当前该选项总持仓：等待按需确认"
           :positionError && positionError.status!==429
           ?"当前该选项总持仓：暂不可核实（数据读取异常）"
           :"当前该选项总持仓：暂不可核实（持仓接口限流或退避）",
@@ -391,8 +399,11 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
       ],walletLabel(user),link(item),{
         lifecycle:null,forecast:null,reconciliationAttempted:false
       }));
+  if(eventMode)for(const key of Object.keys(seen))if(seen[key]<now-OVERLAP)delete seen[key];
   const updated={...state,seen,
     activityCheckpoint:now,lastActivitySuccessAt:now,
+    ...(eventMode?{...activitySuccessPatch(state,now),
+      positionRefreshNeededAt:fresh.length?(state.positionRefreshNeededAt||now):state.positionRefreshNeededAt??null}:{}),
     pending:[...(state.pending||[]),...pending],
     audit:{...state.audit,
       lastActivitySuccessAt:now,
@@ -402,6 +413,19 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
       lastAlertType:pending.length?alertType(pending[pending.length-1].title):
         state.audit?.lastAlertType??null
     }};
+  if(eventMode&&marketScan&&!updated.positionRefreshNeededAt){
+    try{
+      const marketAlerts=await applyMarketAlerts(updated,env,fetcher,now,marketScan);
+      updated.pending.push(...marketAlerts);
+      updated.audit.alertsDetectedCount+=marketAlerts.length;
+      if(marketAlerts.length){updated.audit.lastPollAlerts+=marketAlerts.length;
+        updated.audit.lastAlertAt=now;updated.audit.lastAlertType=alertType(marketAlerts.at(-1).title);}
+      updated.marketProcessingFailed=false;
+    }catch{
+      updated.marketProcessingFailed=true;
+      auditLog("wallet_market_processing_failed",user,{at:now});
+    }
+  }
   await storage.put("monitor",updated);
   // The full-position failure is recorded AFTER activity-only progress is
   // durable, with lastSuccessAt/checkpoint deliberately unchanged.
@@ -419,14 +443,52 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
     newActivities:fresh.length,queued:pending.length,
     accepted:delivery.accepted,pending:delivery.pending
   });
-  return {initialized:false,paused:true,positionsStale:true,
+  const saved=eventMode?await storage.get("monitor"):null;
+  return {initialized:false,paused:true,positionsStale:eventMode?Boolean(saved?.positionRefreshNeededAt||positionError):true,
     activitySynced:true,activityAlerts:pending.length,
     pushesAccepted:delivery.accepted,pending:delivery.pending,
     activityCheckpoint:now,lastActivitySuccessAt:now,
-    lastSuccessAt:state.lastSuccessAt??null,...diagnosis};
+    lastSuccessAt:state.lastSuccessAt??null,...diagnosis,
+    ...(eventMode?{...auditSnapshot(saved),eventHealth:eventHealth(saved,now)}:{})};
 }
 
-export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.now() / 1000), walletAddress = env.WALLET_ADDRESS) {
+async function applyMarketAlerts(state,env,fetcher,now,scan){
+  const minimum=Number(env.MIN_POSITION_USD??5),pending=[];
+  const previous=state.priceRiskTrackers||{};
+  const gammaBasis=state.marketRiskBasis==="gamma-outcome-v1";
+  const risks=inspectPriceRisk(scan.positions,gammaBasis?previous:null,now,{
+    floor:Number(env.PRICE_ALERT_FLOOR??0.90),
+    drawdownPct:Number(env.COST_DRAWDOWN_PCT??5),
+    rapidPoints:Number(env.RAPID_DROP_POINTS??0.05),
+    cooldownHours:Number(env.RISK_COOLDOWN_HOURS??24),minUsd:minimum
+  });
+  // Do not compare two different mark sources on first migration. Carry old
+  // notification cooldowns forward and retain closed-but-unconfirmed trackers.
+  for(const id of Object.keys(risks.trackers))if(!gammaBasis&&previous[id]?.lastAlertAt)
+    risks.trackers[id].lastAlertAt=previous[id].lastAlertAt;
+  for(const id of scan.closed)if(previous[id])risks.trackers[id]=previous[id];
+  const lowEnabled=String(env.LOW_APR_ALERT_ENABLED??env.LOW_APY_ALERT_ENABLED??"false")==="true";
+  const threshold=Number(env.LOW_APR_THRESHOLD_PCT??env.LOW_APY_THRESHOLD_PCT??10);
+  const low=lowEnabled?await inspectLowApy(scan.positions,state.lowApyState,now,fetcher,{
+    thresholdPct:threshold,recoverPct:Number(env.LOW_APR_RECOVER_PCT??env.LOW_APY_RECOVER_PCT??12),
+    cooldownHours:Number(env.LOW_APR_COOLDOWN_HOURS??env.LOW_APY_COOLDOWN_HOURS??24),
+    checkMinutes:Number(env.LOW_APR_CHECK_MINUTES??env.LOW_APY_CHECK_MINUTES??30),minUsd:minimum
+  }):{state:state.lowApyState,raised:[],errors:0};
+  if(String(env.RISK_ALERT_ENABLED??"true")==="true"){
+    const item=priceRiskMessage(walletLabel(state.user),risks.raised,now,"gamma",state.lastSuccessAt);
+    if(item)pending.push(item);
+  }
+  if(lowEnabled){
+    const item=lowApyMessage(walletLabel(state.user),low.raised,threshold,now);
+    if(item){item.desp+="\n\n> Mark 来自 Gamma outcomePrices；份数及成本来自最近一次实际钱包快照，非实时余额。";pending.push(item);}
+  }
+  state.priceRiskTrackers=risks.trackers;state.marketRiskBasis="gamma-outcome-v1";
+  state.lowApyState=low.state;
+  if(low.errors>0)auditLog("wallet_market_apr_partial",state.user,{at:now,errors:low.errors});
+  return pending;
+}
+
+export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.now() / 1000), walletAddress = env.WALLET_ADDRESS, options={}) {
   const user = (walletAddress || "").toLowerCase();
   if (!/^0x[a-f0-9]{40}$/.test(user)) throw new Error("Invalid WALLET_ADDRESS");
   if (!env.PUSH_URL) throw new Error("PUSH_URL secret is required");
@@ -440,6 +502,55 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     throw new Error("Invalid MIN_ACTIVITY_ALERT_USD");
   let state = await storage.get("monitor");
   if (state && state.user !== user) throw new Error("Wallet changed: use a new Durable Object instance");
+  const eventMode=eventDrivenEnabled(env);
+  let prefetchedActivity=null,marketScan=null,refreshReason=null;
+  if(eventMode&&state){
+    const since=Math.max(state.startedAt,Number(state.activityCheckpoint??state.checkpoint)-OVERLAP);
+    try{prefetchedActivity=await primaryV2Activity(fetcher,user,since);}
+    catch(error){
+      // Preserve activity checkpoint, holdings and market baselines on a failed
+      // or truncated feed. Pending notifications still have their own outbox.
+      state.eventActivityFailures=Number(state.eventActivityFailures||0)+1;
+      state.eventActivitySuccesses=0;
+      await storage.put("monitor",state);
+      const sent=await deliverPending(storage,env,fetcher,now,"activity_failure");
+      auditLog("wallet_activity_failure",user,{at:now,status:error?.status??null,failures:state.eventActivityFailures});
+      return {initialized:false,paused:true,activitySynced:false,lastSuccessAt:state.lastSuccessAt,
+        pending:sent.pending,...auditSnapshot(state),eventHealth:eventHealth(state,now)};
+    }
+    const legacy=state.dataApiPrimary!=="v2"?legacyActivityIdentities(state.seen):null;
+    const newActivity=prefetchedActivity.some(a=>["TRADE","REDEEM"].includes(a.type)&&
+      num(a.timestamp)>=state.startedAt&&!Object.hasOwn(state.seen||{},activityKey(a))&&!legacy?.has(cutoverIdentity(a)));
+    if(newActivity){
+      state.positionRefreshNeededAt=state.positionRefreshNeededAt||now;
+      state.positionRefreshNotBefore=0;
+      // Persist before a heavy read so a 429 or process crash cannot forget it.
+      await storage.put("monitor",state);
+    }
+    refreshReason=fullSnapshotDue(state,now,{newActivity,dailyPending:options.dailyPending===true});
+    if(!refreshReason&&marketScanDue(state,now)){
+      state.marketLastAttemptAt=now;
+      try{
+        marketScan=await readHeldMarkets(state.eventHoldings,fetcher);
+        state.marketLastSuccessAt=now;
+        state.marketNextAllowedAt=null;
+        if(closedNeedsConfirmation(marketScan.closed,state.marketClosedTokens,state.lastSuccessAt,now)){
+          state.positionRefreshNeededAt=state.positionRefreshNeededAt||now;
+          refreshReason="market_closed";
+        }
+        state.marketClosedTokens=marketScan.closed;
+        auditLog("wallet_market_success",user,{at:now,markets:marketScan.markets,closed:marketScan.closed.length});
+      }catch(error){
+        const delay=Number(error?.retryAfterMs);
+        state.marketNextAllowedAt=now+Math.max(MARKET_INTERVAL,Number.isFinite(delay)&&delay>0?Math.ceil(delay/1000):0);
+        auditLog("wallet_market_failure",user,{at:now,status:error?.status??null});
+      }
+      await storage.put("monitor",state);
+    }
+    if(!refreshReason)return pollActivityOnly(storage,env,fetcher,now,user,null,
+      state.positionRefreshNeededAt?"reconcile_wait":"event_idle",prefetchedActivity,marketScan);
+  }
+  if(eventMode)auditLog("wallet_position_due",user,{at:now,reason:refreshReason??"baseline"});
   const walletWait=state && Number(state.audit?.nextAllowedPollAt)>now;
   // Distinguish a paused holdings refresh from the independent trade feed:
   // a long Retry-After must not disable BUY/SELL/REDEEM detection.
@@ -448,7 +559,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       at:now,nextAllowedPollAt:state.audit.nextAllowedPollAt,
       reason:"429_retry_after"
     });
-    return pollActivityOnly(storage,env,fetcher,now,user);
+    return pollActivityOnly(storage,env,fetcher,now,user,null,"429_retry_after",prefetchedActivity);
   }
   if(walletWait){
     return {initialized:true,paused:true,
@@ -468,7 +579,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       auditLog("wallet_position_deferred",user,{
         at:now,nextAllowedAt:gate.nextAllowedAt,reason:gate.reason
       });
-      return pollActivityOnly(storage,env,fetcher,now,user,null,gate.reason);
+      return pollActivityOnly(storage,env,fetcher,now,user,null,gate.reason,prefetchedActivity);
     }
     try{
       const hybrid=hybridPositionReaderEnabled(env);
@@ -480,7 +591,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       // Always retain the independently checked original Data API error; if
       // activity also fails, outer error bookkeeping still holds checkpoint.
       if(state && (error?.status===429 || hybridPositionReaderEnabled(env)))
-        return pollActivityOnly(storage,env,fetcher,now,user,error);
+        return pollActivityOnly(storage,env,fetcher,now,user,error,null,prefetchedActivity);
       throw error;
     }
   } else {
@@ -510,11 +621,15 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
         minUsd:minimum
       }),
       seen: {}, pending: [],
-      lastSuccessAt: now,activityCheckpoint:now,lastActivitySuccessAt:now, audit: { ...newAudit(now),lastPollAt:now,consecutivePollSuccesses:1,lastActivitySuccessAt:now } };
+      lastSuccessAt: now,activityCheckpoint:now,lastActivitySuccessAt:eventMode?null:now,
+      ...(eventMode?{eventHoldings:cacheHoldings(positions,minimum,tracked),eventBaselineAt:now,
+        positionRefreshNeededAt:null,eventActivitySuccesses:0,eventActivityFailures:0}:{}),
+      audit: { ...newAudit(now),lastPollAt:now,consecutivePollSuccesses:1,lastActivitySuccessAt:eventMode?null:now } };
     await storage.put("monitor", state);
     auditLog("wallet_poll_success", user, { at: now, initialized: true,
       positions: Object.keys(tracked).length, alertsDetected: 0, pushesAccepted: 0, pending: 0 });
-    return { initialized: true, positions: Object.keys(tracked).length, alerts: 0, pushesAccepted: 0 };
+    return { initialized: true, positions: Object.keys(tracked).length, alerts: 0, pushesAccepted: 0,
+      ...(eventMode?{lastSuccessAt:now,...auditSnapshot(state),eventHealth:eventHealth(state,now)}:{}) };
   }
   // Unknown before snapshots (legacy wallets) deliberately suppress classification
   // for this first upgraded poll. Existing checkpoints and sent notifications stay intact.
@@ -522,11 +637,11 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const currentSnapshots = snapshotHoldings(positions);
   const since = Math.max(state.startedAt,
     Number(state.activityCheckpoint??state.checkpoint) - OVERLAP);
-  const activity = useV2 ? await primaryV2Activity(fetcher, user, since) :
+  const activity = prefetchedActivity??(useV2 ? await primaryV2Activity(fetcher, user, since) :
     await pages(fetcher, "/activity", {
       user, type: "TRADE,REDEEM", start: String(since),
       end: String(now), sortBy: "TIMESTAMP", sortDirection: "ASC"
-    }, 5000);
+    }, 5000));
   const migration = useV2 && state.dataApiPrimary !== "v2";
   const legacyIdentities = migration ? legacyActivityIdentities(state.seen) : null;
   let bridgedActivities = 0;
@@ -625,7 +740,8 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     const item = redemptionReminder(walletLabel(user),reminders.due,now);
     if(item)pending.push(item);
   }
-  const risks = inspectPriceRisk(positions, migration ? null : state.priceRiskTrackers, now,{
+  const risks = eventMode?{trackers:state.priceRiskTrackers??{},raised:[]}:
+    inspectPriceRisk(positions, migration ? null : state.priceRiskTrackers, now,{
     floor:Number(env.PRICE_ALERT_FLOOR??0.90),
     drawdownPct:Number(env.COST_DRAWDOWN_PCT??5),
     rapidPoints:Number(env.RAPID_DROP_POINTS??0.05),
@@ -642,7 +758,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const lowAprThreshold = Number(
     env.LOW_APR_THRESHOLD_PCT ?? env.LOW_APY_THRESHOLD_PCT ?? 10
   );
-  const lowApy = lowAprEnabled
+  const lowApy = lowAprEnabled&&!eventMode
     ? await inspectLowApy(positions, state.lowApyState, now, fetcher, {
       thresholdPct:lowAprThreshold,
       recoverPct:Number(env.LOW_APR_RECOVER_PCT ?? env.LOW_APY_RECOVER_PCT ?? 12),
@@ -668,6 +784,17 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   }
   // Persist both detection state and outbox before sending. A crash cannot lose an alert.
   const alertCount = pending.length;
+  // If a newly indexed fill has not yet appeared in holdings, allow one
+  // delayed reconciliation read. Never infer shares or settlement from it.
+  const deltas=new Map();
+  if(eventMode&&previousSnapshots)for(const a of newEvents){
+    if(a.type==="TRADE"&&["BUY","SELL"].includes(a.side)&&a.asset!=null&&knownNumber(a.size)){
+      const id=String(a.asset);deltas.set(id,(deltas.get(id)||0)+Number(a.size)*(a.side==="BUY"?1:-1));
+    }
+  }
+  const reconcile=eventMode&&[...deltas].some(([id,delta])=>
+    Math.abs(Number(currentSnapshots[id]?.size||0)-Number(previousSnapshots?.[id]?.size||0)-delta)>
+      Math.max(.02,Math.abs(delta)*.002));
   state = { ...state, checkpoint: now, dataApiPrimary: apiVersion,
     positions: tracked,
     activityCheckpoint:now,lastActivitySuccessAt:now,
@@ -677,6 +804,10 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     lowApyState: lowApy.state,
     autoSellPlan,
     dailySnapshot,
+    ...(eventMode?{...activitySuccessPatch(state,now),eventHoldings:cacheHoldings(positions,minimum,tracked),
+      eventBaselineAt:state.eventBaselineAt??now,
+      positionRefreshNeededAt:reconcile?now:null,
+      positionRefreshNotBefore:reconcile?now+5*60:null}:{}),
     pending: [...(state.pending || []), ...pending], lastSuccessAt: now,
     audit: {
       ...state.audit,
@@ -711,5 +842,6 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   return { initialized: false, positions: positions.length,
     alerts: alertCount, pushesAccepted: delivery.accepted, pending: delivery.pending,
     deliveryDeferred: delivery.failed,checkedAt:now,
-    lastSuccessAt:now, ...auditSnapshot(state) };
+    lastSuccessAt:now, ...auditSnapshot(state),
+    ...(eventMode?{activitySynced:true,eventHealth:eventHealth(state,now)}:{}) };
 }
