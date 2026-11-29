@@ -22,7 +22,7 @@ function snapshot(recordedAt: string, totalBalance: number): PortfolioSnapshot {
   };
 }
 
-test("appendSnapshot replaces an existing snapshot from the same UTC day", () => {
+test("appendSnapshot replaces an existing snapshot from the same Beijing day", () => {
   const history: PortfolioHistory = {
     version: 1,
     snapshots: [snapshot("2026-07-15T01:00:00.000Z", 100)],
@@ -125,4 +125,14 @@ test("daily performance uses actual Beijing calendar days and reports the first 
   const empty=calculateHistoryMetrics([],at);
   assert.equal(empty.firstRecordedAt,null);
   assert.equal(empty.change1d,null);
+});
+
+test("appendSnapshot preserves adjacent Beijing days across UTC midnight and deduplicates the same Beijing day", () => {
+  const first = snapshot("2026-11-28T08:00:00.000Z", 100);
+  const next = snapshot("2026-11-28T16:30:00.000Z", 110);
+  const third = snapshot("2026-11-29T01:10:00.000Z", 111);
+  const both = appendSnapshot({version: 1, snapshots: [first]}, next);
+  assert.equal(both.snapshots.length, 2);
+  const updated = appendSnapshot(both, third);
+  assert.deepEqual(updated.snapshots.map(row => row.totalBalance), [100, 111]);
 });

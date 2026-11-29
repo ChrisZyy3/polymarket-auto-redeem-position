@@ -3,7 +3,8 @@ name: Polymarket Wallet Monitor - External Health
 # This MUST live on the default branch: GitHub schedule only runs there.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Avoid the busiest top-of-hour queue; GitHub schedules are best-effort.
+    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch:
   push:
     branches:
@@ -54,6 +55,11 @@ jobs:
             const url = "https://polymarket-wallet-monitor.chriszyy3.workers.dev/health";
             const healthy = process.env.HEALTHY === "true";
             const status = process.env.HTTP_STATUS || "000";
+            await core.summary
+              .addHeading("Cloudflare external health")
+              .addRaw(healthy ? "Healthy (HTTP 200)" : "UNHEALTHY (HTTP " + status + ")")
+              .addEOL()
+              .write();
             const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner, repo, state: "open", per_page: 100
             });
@@ -89,5 +95,6 @@ jobs:
               });
               core.info("Recovery: closed external health incident #" + incident.number);
             } else {
-              core.info(healthy ? "All monitored wallets healthy." : "Incident already open.");
+              if (healthy) core.info("All monitored wallets healthy.");
+              else core.warning("Cloudflare unhealthy (HTTP " + status + "); incident already open.");
             }

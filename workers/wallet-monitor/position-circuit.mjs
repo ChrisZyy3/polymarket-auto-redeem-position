@@ -3,12 +3,16 @@
 const finite = n => Number.isFinite(Number(n)) && Number(n)>=0;
 export const DEFAULT_BASE_SECONDS = 5*60;
 export const MAX_BACKOFF_SECONDS = 60*60;
+// Reduce heavy-query bursts after rate limiting, without slowing activity polling.
+export const RECENT_429_SECONDS = 60*60;
+export const RECOVERY_POSITION_SPACING_SECONDS = 4*60;
 const normalize=(state)=>({
   consecutive429:Math.max(0,Math.floor(Number(state?.consecutive429)||0)),
   blockedUntil:Math.max(0,Number(state?.blockedUntil)||0),
   probeLeaseUntil:Math.max(0,Number(state?.probeLeaseUntil)||0),
   last429At:Math.max(0,Number(state?.last429At)||0),
   lastSuccessAt:Math.max(0,Number(state?.lastSuccessAt)||0),
+  recoveryUntil:Math.max(0,Number(state?.recoveryUntil)||0),
   lastEndpoint:"/v2/positions"
 });
 const randomJitter=(random,span)=>Math.floor(Math.max(0,Math.min(0.99999,Number(random())||0))*span);
@@ -18,6 +22,13 @@ export function positionCircuitGate(previous,now,random=Math.random){
   if(now<state.blockedUntil || now<state.probeLeaseUntil)
     return {allowed:false,state,reason:now<state.blockedUntil?"backoff":"probe_in_flight",
       nextAllowedAt:Math.max(state.blockedUntil,state.probeLeaseUntil)};
+  // Once the first recovery probe succeeds, do not immediately query the
+  // remaining wallets in the same tick. Healthy periods keep the normal cadence.
+  const cooldownUntil=state.lastSuccessAt+RECOVERY_POSITION_SPACING_SECONDS;
+  // Recovery window starts with the successful probe, not the original 429:
+  // even a one-hour Retry-After must not allow a fresh burst on recovery.
+  if(state.consecutive429===0 && now<state.recoveryUntil && now<cooldownUntil)
+    return {allowed:false,state,reason:"recovery_cooldown",nextAllowedAt:cooldownUntil};
   if(state.consecutive429>0){
     const until=now+45; // One probe globally; never multiple concurrent recovery probes.
     return {allowed:true,state:{...state,probeLeaseUntil:until},reason:"recovery_probe",nextAllowedAt:until};
@@ -30,7 +41,8 @@ export function positionCircuitUpdate(previous,event,now,{
   if(!Number.isFinite(now)||now<=0)throw new Error("Invalid position circuit timestamp");
   const state=normalize(previous);
   if(event==="ok") return {...state,consecutive429:0,blockedUntil:0,
-    probeLeaseUntil:0,lastSuccessAt:now};
+    probeLeaseUntil:0,lastSuccessAt:now,
+    recoveryUntil:state.consecutive429>0 ? now+RECENT_429_SECONDS : state.recoveryUntil};
   if(event==="other")return {...state,probeLeaseUntil:0};
   if(event!=="429")throw new Error("Unsupported circuit event");
   const consecutive429=Math.min(20,state.consecutive429+1);
