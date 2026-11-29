@@ -3,6 +3,9 @@
 const finite = n => Number.isFinite(Number(n)) && Number(n)>=0;
 export const DEFAULT_BASE_SECONDS = 5*60;
 export const MAX_BACKOFF_SECONDS = 60*60;
+// Reduce heavy-query bursts after rate limiting, without slowing activity polling.
+export const RECENT_429_SECONDS = 60*60;
+export const RECOVERY_POSITION_SPACING_SECONDS = 4*60;
 const normalize=(state)=>({
   consecutive429:Math.max(0,Math.floor(Number(state?.consecutive429)||0)),
   blockedUntil:Math.max(0,Number(state?.blockedUntil)||0),
@@ -18,6 +21,12 @@ export function positionCircuitGate(previous,now,random=Math.random){
   if(now<state.blockedUntil || now<state.probeLeaseUntil)
     return {allowed:false,state,reason:now<state.blockedUntil?"backoff":"probe_in_flight",
       nextAllowedAt:Math.max(state.blockedUntil,state.probeLeaseUntil)};
+  // Once the first recovery probe succeeds, do not immediately query the
+  // remaining wallets in the same tick. Healthy periods keep the normal cadence.
+  const cooldownUntil=state.lastSuccessAt+RECOVERY_POSITION_SPACING_SECONDS;
+  if(state.last429At>0 && now-state.last429At<RECENT_429_SECONDS &&
+      state.lastSuccessAt>=state.last429At && now<cooldownUntil)
+    return {allowed:false,state,reason:"recovery_cooldown",nextAllowedAt:cooldownUntil};
   if(state.consecutive429>0){
     const until=now+45; // One probe globally; never multiple concurrent recovery probes.
     return {allowed:true,state:{...state,probeLeaseUntil:until},reason:"recovery_probe",nextAllowedAt:until};

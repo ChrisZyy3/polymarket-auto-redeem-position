@@ -3,61 +3,55 @@ import "dotenv/config";
 import { appendSnapshot } from "../lib/portfolio-history";
 import { readPortfolioHistory, writePortfolioHistory } from "../lib/portfolio-history-file";
 import { parsePortfolioAddresses } from "../lib/portfolio-addresses";
-import { capturePortfolioSnapshotWithPositions } from "../lib/portfolio-snapshot";
+import { capturePortfolioSnapshotWithPositions, type PortfolioCapture } from "../lib/portfolio-snapshot";
 import { mergeDailyPositionHistory, shanghaiCalendarDay } from "../lib/position-change";
-import {
-  readDailyPositionHistoryLocal,
-  writeDailyPositionHistoryLocal,
-} from "../lib/position-history-file";
+import { missingSnapshotWallets } from "../lib/snapshot-coverage";
+import { readDailyPositionHistoryLocal, writeDailyPositionHistoryLocal } from "../lib/position-history-file";
 
 async function main(): Promise<void> {
   const addresses = parsePortfolioAddresses(
     process.env.POLYMARKET_USER_ADDRESSES || process.env.POLYMARKET_USER_ADDRESS,
   );
-  const recordedAt = new Date();
-  const shanghaiDay = shanghaiCalendarDay(recordedAt);
-
-  // Reuse the exact same positions fetch for total value and every token price.
-  const [history, yesterdayOrTodayFile, results] = await Promise.all([
-    readPortfolioHistory(),
-    readDailyPositionHistoryLocal(shanghaiDay),
-    Promise.allSettled(
-      addresses.map(address => capturePortfolioSnapshotWithPositions(address, recordedAt)),
-    ),
+  const day = shanghaiCalendarDay(new Date());
+  const [history, daily] = await Promise.all([
+    readPortfolioHistory(), readDailyPositionHistoryLocal(day),
   ]);
-  const captured = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-  if (captured.length === 0) throw new Error("No portfolio snapshots were recorded");
+  const missing = missingSnapshotWallets(addresses, day, history, daily);
+  if (!missing.length) {
+    console.log(`Beijing-day ${day}: all ${addresses.length} configured wallets already captured; no API requests.`);
+    return;
+  }
+  if (process.argv.includes("--verify-only")) {
+    throw new Error(`Beijing-day ${day}: ${missing.length} configured wallet snapshot(s) missing or inconsistent`);
+  }
 
-  const updatedHistory = captured.reduce(
-    (current, item) => appendSnapshot(current, item.portfolio),
-    history,
-  );
-  const updatedPositions = mergeDailyPositionHistory(
-    yesterdayOrTodayFile,
-    shanghaiDay,
-    captured.map(item => item.walletPositions),
-  );
-
-  // Commit both files together in a single GitHub Actions commit.
+  // Capture only missing wallets, sequentially, to avoid bursting the Data API.
+  // A successful first capture remains the fixed reference for the Beijing day.
+  const captured: PortfolioCapture[] = [];
+  for (const address of missing) {
+    const recordedAt = new Date();
+    if (shanghaiCalendarDay(recordedAt) !== day) break;
+    try {
+      const item = await capturePortfolioSnapshotWithPositions(address, recordedAt);
+      // Validate each wallet before merging it, so a malformed wallet cannot
+      // discard the valid captures from other wallets.
+      mergeDailyPositionHistory(null, day, [item.walletPositions]);
+      captured.push(item);
+      console.log(`Recorded ${item.portfolio.recordedAt} for ${address}: positions=${item.walletPositions.positions.length}`);
+    } catch (error) {
+      console.error(`Snapshot failed for wallet ${address}: ${error instanceof Error ? error.name : "Unknown error"}`);
+    }
+  }
+  if (!captured.length) throw new Error("No missing wallet snapshots were recorded");
+  const updatedHistory = captured.reduce((current, item) => appendSnapshot(current, item.portfolio), history);
+  const updatedPositions = mergeDailyPositionHistory(daily, day, captured.map(item => item.walletPositions));
   await writePortfolioHistory(updatedHistory);
   await writeDailyPositionHistoryLocal(updatedPositions);
 
-  for (const entry of captured) {
-    const snapshot = entry.portfolio;
-    console.log(
-      `Recorded ${snapshot.recordedAt} for ${snapshot.address}: ` +
-        `total=$${snapshot.totalBalance.toFixed(2)}, ` +
-        `positions=${snapshot.positionCount}, priceRecords=${entry.walletPositions.positions.length}`,
-    );
-  }
-  const failures = results.flatMap((result, index) =>
-    result.status === "rejected" ? [addresses[index]] : [],
-  );
-  if (failures.length > 0) {
-    for (const address of failures) console.error(`Snapshot failed for wallet ${address}`);
-    // The workflow commits successful wallet files even if this step fails,
-    // but stays red so incomplete daily coverage cannot go unnoticed.
-    throw new Error(`${failures.length} wallet snapshot(s) failed; other wallets were saved`);
+  const stillMissing = missingSnapshotWallets(addresses, day, updatedHistory, updatedPositions);
+  if (stillMissing.length) {
+    // The workflow commits successful wallets but remains red until full coverage.
+    throw new Error(`${stillMissing.length} wallet snapshot(s) still missing; valid wallets saved for the next catch-up`);
   }
 }
 

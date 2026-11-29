@@ -307,3 +307,10 @@ Polymarket 数据 API v1 官方迁移时间表标注 2026-10-24 退役。此 Wor
 - Dashboard 的 Target APR 保存在浏览器本地，默认显示 12%（每个 Token 可单独设置）。它**还未同步到 Cloudflare Worker**：后台统一使用 12% 或环境变量配置。后续实现真实交易前，必须将策略配置持久化到后端，并验证钱包授权、订单占用和订单生命周期。
 - 目标价随剩余预计期限动态提高；市场在 endDate 后仍未 resolve 时不能计算有效目标 APR。实际延迟结算将改变年化，且合约结算输掉时损失本金。
 - Tests: `npm test`, `npm run check`, `node workers/wallet-monitor/test-auto-sell-planner.mjs`; 当前低 APR 通知不改阈值、不改行为。
+
+## 2026-11-29: adaptive rate-limit fairness and history catch-up
+
+- Every scheduled poll checks the internal last attempted position-query timestamp and orders wallets oldest-first (rotating ties). No additional Polymarket API request is made by this scheduling read.
+- After a 429, exponential backoff and Retry-After remain unchanged. For one hour after the last 429, after a successful recovery query, the next expensive position query waits at least four minutes. Trade/activity polling continues on every existing five-minute tick. This favors fair coverage and avoids immediately bursting the API again; holdings/settlement checks can be delayed. The 20-minute public health freshness limit and existing alert deduplication are unchanged. No guarantee is made that provider-side 429s will disappear.
+- Daily GitHub portfolio snapshots retry at 09:10, 11:23, 15:43 and 20:37 Beijing time. Retry only missing or inconsistent wallets and preserve the first real successful daily capture. GitHub schedules remain best-effort; no backdated prices are fabricated.
+- The external GitHub watchdog runs at minute 3, 13, 23, 33, 43 and 53; a health failure appears in the run summary even when the issue-deduplication workflow itself completed successfully. The existing outage issue stays open until a fresh HTTP 200.

@@ -171,7 +171,10 @@ export class WalletMonitor {
     if (url.pathname === "/health") {
       const s = await this.ctx.storage.get("monitor");
       return Response.json({ ok: true, initialized: Boolean(s),
-        lastSuccessAt: s?.lastSuccessAt ?? null });
+        lastSuccessAt: s?.lastSuccessAt ?? null,
+        // Internal-only scheduling hint. Public /health still returns only aggregate status.
+        lastPositionAttemptAt: Math.max(Number(s?.lastSuccessAt)||0,
+          Number(s?.audit?.lastPollFailureAt)||0) });
     }
     if (url.pathname === "/digest-snapshot" && request.method === "GET") {
       const state=await this.ctx.storage.get("monitor");
@@ -246,13 +249,23 @@ function instance(env, wallet) {
   return env.MONITOR.get(env.MONITOR.idFromName(wallet));
 }
 
-async function runAll(env, route) {
+// Oldest attempt first, rotating ties. A permanently limited wallet must not
+// monopolize all recovery probes; activity-only deferrals do not count as attempts.
+export function orderWalletPolls(wallets, health, tickMs=Date.now()) {
+  if (!wallets.length) return [];
+  const offset=Math.floor(tickMs/300000)%wallets.length;
+  const rotated=[...wallets.slice(offset),...wallets.slice(0,offset)];
+  const attempts=new Map(health.map(row=>[row.wallet,
+    row.ok===true ? Math.max(0,Number(row.lastPositionAttemptAt)||0) : 0]));
+  return rotated.sort((a,b)=>(attempts.get(a)||0)-(attempts.get(b)||0));
+}
+async function runAll(env, route, tickMs=Date.now()) {
   const wallets = walletAddresses(env);
-  const runWallet = async wallet => {
+  const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
-        "https://internal/" + route + "?wallet=" + wallet,
-        { method: ["status","health","auto-sell-plans"].includes(route) ? "GET" : "POST" }
+        "https://internal/" + requestedRoute + "?wallet=" + wallet,
+        { method: ["status","health","auto-sell-plans"].includes(requestedRoute) ? "GET" : "POST" }
       );
       const body = await response.json();
       return { wallet, ...body, ok: response.ok && body.ok !== false };
@@ -268,12 +281,14 @@ async function runAll(env, route) {
   let results;
   if(route==="poll"){
     results=[];
-    for (const [index,wallet] of wallets.entries()){
+    const health=await Promise.all(wallets.map(wallet=>runWallet(wallet,"health")));
+    const ordered=orderWalletPolls(wallets,health,tickMs);
+    for (const [index,wallet] of ordered.entries()){
       if(index>0)await new Promise(resolve=>setTimeout(resolve,300+
         Math.floor(Math.random()*450)));
       results.push(await runWallet(wallet));
     }
-  } else results=await Promise.all(wallets.map(runWallet));
+  } else results=await Promise.all(wallets.map(wallet=>runWallet(wallet)));
   return {ok:results.every(r=>r.ok),wallets:results};
 }
 
@@ -358,7 +373,8 @@ export async function runDailyDigest(env, fetcher=fetch, ms=Date.now(), observed
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil((async () => {
-      const result = await runAll(env,"poll");
+      const result = await runAll(env,"poll",
+        Number.isFinite(_event?.scheduledTime)?_event.scheduledTime:Date.now());
       try {
         await coordinateMonitorHealth(env,result,
           Number.isFinite(_event?.scheduledTime)?_event.scheduledTime:Date.now());

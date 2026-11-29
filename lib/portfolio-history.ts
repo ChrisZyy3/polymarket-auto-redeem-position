@@ -34,7 +34,7 @@ export interface PortfolioHistoryMetrics {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function snapshotDay(snapshot: PortfolioSnapshot): string {
-  return snapshot.recordedAt.slice(0, 10);
+  return shanghaiCalendarDay(new Date(snapshot.recordedAt));
 }
 
 function annualizedChange(start: PortfolioSnapshot, end: PortfolioSnapshot): number | null {
