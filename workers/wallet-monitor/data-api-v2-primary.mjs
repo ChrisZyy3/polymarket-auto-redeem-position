@@ -74,7 +74,7 @@ export function normalizeV2Activity(row) {
   };
 }
 
-async function walkV2(fetcher, endpoint, params, normalize, maxPages) {
+async function walkV2(fetcher, endpoint, params, normalize, maxPages, retries=2) {
   const rows = [], cursors = new Set();
   let cursor = null;
   for (let page = 0; page < maxPages; page++) {
@@ -83,7 +83,7 @@ async function walkV2(fetcher, endpoint, params, normalize, maxPages) {
     // Positions are heavy queries: a 429 is handled by the shared circuit
     // rather than making two more requests against an overloaded endpoint.
     const payload = await dataApiJson(fetcher, ROOT + endpoint + "?" + args.toString(),
-      {retry429:endpoint!=="/v2/positions"});
+      {retry429:endpoint!=="/v2/positions",retries});
     if (!payload || !Array.isArray(payload.data) ||
         typeof payload.pagination !== "object" || payload.pagination === null)
       throw new Error("Invalid Data API v2 envelope: " + endpoint);
@@ -109,7 +109,7 @@ async function walkV2(fetcher, endpoint, params, normalize, maxPages) {
   throw new Error("Pagination cap reached: " + endpoint);
 }
 
-export async function primaryV2Positions(fetcher, wallet) {
+export async function primaryV2Positions(fetcher, wallet, {retries=2}={}) {
   return walkV2(fetcher, "/v2/positions", {
     user: walletAddress(wallet),
     status: "OPEN",
@@ -118,7 +118,7 @@ export async function primaryV2Positions(fetcher, wallet) {
     filter_type: "TOKENS",
     filter_amount: "0",
     limit: String(POSITION_PAGE_SIZE)
-  }, normalizeV2Position, MAX_POSITION_PAGES);
+  }, normalizeV2Position, MAX_POSITION_PAGES,retries);
 }
 
 export async function primaryV2Activity(fetcher, wallet, since) {
