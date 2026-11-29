@@ -12,16 +12,23 @@ const normalize=(state)=>({
   probeLeaseUntil:Math.max(0,Number(state?.probeLeaseUntil)||0),
   last429At:Math.max(0,Number(state?.last429At)||0),
   lastSuccessAt:Math.max(0,Number(state?.lastSuccessAt)||0),
+  lastAttemptAt:Math.max(0,Number(state?.lastAttemptAt)||0),
   recoveryUntil:Math.max(0,Number(state?.recoveryUntil)||0),
   lastEndpoint:"/v2/positions"
 });
 const randomJitter=(random,span)=>Math.floor(Math.max(0,Math.min(0.99999,Number(random())||0))*span);
-export function positionCircuitGate(previous,now,random=Math.random){
+export function positionCircuitGate(previous,now,random=Math.random,paced=false){
   if(!Number.isFinite(now)||now<=0) throw new Error("Invalid position circuit timestamp");
   const state=normalize(previous);
   if(now<state.blockedUntil || now<state.probeLeaseUntil)
     return {allowed:false,state,reason:now<state.blockedUntil?"backoff":"probe_in_flight",
       nextAllowedAt:Math.max(state.blockedUntil,state.probeLeaseUntil)};
+  // In hybrid mode allow one wallet attempt per five-minute tick (four-minute
+  // spacing tolerates normal scheduler jitter). All attempts, including errors,
+  // consume the slot. Three healthy wallets rotate at roughly 15 minutes each.
+  const nextSlot=Math.max(state.lastAttemptAt,state.lastSuccessAt)+RECOVERY_POSITION_SPACING_SECONDS;
+  if(paced && now<nextSlot && Math.max(state.lastAttemptAt,state.lastSuccessAt)>0)
+    return {allowed:false,state,reason:"scheduled_spacing",nextAllowedAt:nextSlot};
   // Once the first recovery probe succeeds, do not immediately query the
   // remaining wallets in the same tick. Healthy periods keep the normal cadence.
   const cooldownUntil=state.lastSuccessAt+RECOVERY_POSITION_SPACING_SECONDS;
@@ -31,9 +38,9 @@ export function positionCircuitGate(previous,now,random=Math.random){
     return {allowed:false,state,reason:"recovery_cooldown",nextAllowedAt:cooldownUntil};
   if(state.consecutive429>0){
     const until=now+45; // One probe globally; never multiple concurrent recovery probes.
-    return {allowed:true,state:{...state,probeLeaseUntil:until},reason:"recovery_probe",nextAllowedAt:until};
+    return {allowed:true,state:{...state,probeLeaseUntil:until,...(paced?{lastAttemptAt:now}:{})},reason:"recovery_probe",nextAllowedAt:until};
   }
-  return {allowed:true,state,reason:"healthy",nextAllowedAt:null};
+  return {allowed:true,state:paced?{...state,lastAttemptAt:now,probeLeaseUntil:now+45}:state,reason:"healthy",nextAllowedAt:null};
 }
 export function positionCircuitUpdate(previous,event,now,{
   retryAfterMs=null,random=Math.random
@@ -76,7 +83,9 @@ async function circuitRequest(env,path,payload){
 }
 export async function beforePositionQuery(env,now){
   const result=await circuitRequest(env,"/position-circuit-check",{now});
-  return result||{allowed:true,reason:"unavailable",nextAllowedAt:null};
+  // The hybrid reader is intentionally fail-closed when shared pacing fails.
+  // The independent activity feed still runs.
+  return result||{allowed:typeof env?.POSITION_READER_TOKEN!=="string",reason:"circuit_unavailable",nextAllowedAt:null};
 }
 export async function afterPositionQuery(env,now,event,retryAfterMs=null){
   return circuitRequest(env,"/position-circuit-report",{now,event,retryAfterMs});

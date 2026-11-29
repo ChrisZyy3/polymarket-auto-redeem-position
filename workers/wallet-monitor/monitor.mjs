@@ -6,6 +6,7 @@ import { shouldNotifyActivity } from "./activity-alert-filter.mjs";
 import { drainOutbox } from "./outbox.mjs";
 import { dataApiJson } from "./data-client.mjs";
 import { beforePositionQuery, afterPositionQuery } from "./position-circuit.mjs";
+import { hybridPositionReaderEnabled, positionReaderFetch } from "./position-reader.mjs";
 import { primaryV2Positions, primaryV2Activity,
   legacyActivityIdentities, cutoverIdentity } from "./data-api-v2-primary.mjs";
 import { compareV2Positions } from "./v2-shadow.mjs";
@@ -355,7 +356,7 @@ export async function auditV2Shadow(storage, env, fetcher, user, v1Positions, no
 // still be fetched independently. This updates only activity dedupe and outbox;
 // neither the full position checkpoint nor any settlement/risk APR baselines
 // are advanced using stale holdings.
-export async function pollActivityOnly(storage,env,fetcher,now,user,positionError=null){
+export async function pollActivityOnly(storage,env,fetcher,now,user,positionError=null,reason=null){
   const state=await storage.get("monitor");
   if(!state)return {initialized:false,paused:true,positionsStale:true,
     activitySynced:false,lastSuccessAt:null};
@@ -379,7 +380,11 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
     .filter(item=>shouldNotifyActivity(item,Number(env.MIN_ACTIVITY_ALERT_USD??0)))
     .map(item=>tradeAlert(item,item,[
         "预计结束：暂无可靠持仓快照",
-        "当前该选项总持仓：暂不可核实（持仓接口限流）",
+        reason==="scheduled_spacing"
+          ?"当前该选项总持仓：等待下一次计划持仓刷新"
+          :positionError && positionError.status!==429
+          ?"当前该选项总持仓：暂不可核实（数据读取异常）"
+          :"当前该选项总持仓：暂不可核实（持仓接口限流或退避）",
         "当前持仓市值：暂不可核实",
         "买入均价：暂不可核实",
         "> 数据源：本条仅根据已核实的成交/赎回活动；持仓数量、估值及首次建仓/清仓分类暂不判断。"
@@ -463,17 +468,18 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       auditLog("wallet_position_deferred",user,{
         at:now,nextAllowedAt:gate.nextAllowedAt,reason:gate.reason
       });
-      return pollActivityOnly(storage,env,fetcher,now,user);
+      return pollActivityOnly(storage,env,fetcher,now,user,null,gate.reason);
     }
     try{
-      positions=await primaryV2Positions(fetcher,user);
+      const hybrid=hybridPositionReaderEnabled(env);
+      positions=await primaryV2Positions(positionReaderFetch(env,fetcher),user,{retries:hybrid?0:2});
       await afterPositionQuery(env,now,"ok");
     }catch(error){
       await afterPositionQuery(env,now,error?.status===429?"429":"other",
         error?.retryAfterMs??null);
       // Always retain the independently checked original Data API error; if
       // activity also fails, outer error bookkeeping still holds checkpoint.
-      if(state && error?.status===429)
+      if(state && (error?.status===429 || hybridPositionReaderEnabled(env)))
         return pollActivityOnly(storage,env,fetcher,now,user,error);
       throw error;
     }

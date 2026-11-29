@@ -143,7 +143,7 @@ export class WalletMonitor {
           return Response.json({ok:false,error:"Invalid timestamp"},{status:400});
         const old=await this.ctx.storage.get("position-circuit");
         if(url.pathname==="/position-circuit-check"){
-          const gate=positionCircuitGate(old,now);
+          const gate=positionCircuitGate(old,now,Math.random,typeof this.env.POSITION_READER_TOKEN==="string");
           await this.ctx.storage.put("position-circuit",gate.state);
           return Response.json({ok:true,allowed:gate.allowed,reason:gate.reason,
             nextAllowedAt:gate.nextAllowedAt});
@@ -156,7 +156,8 @@ export class WalletMonitor {
         await this.ctx.storage.put("position-circuit",next);
         console.info("position_circuit_result",JSON.stringify({
           at:now,event:body.event,consecutive429:next.consecutive429,
-          blockedUntil:next.blockedUntil
+          blockedUntil:next.blockedUntil,
+          reader:typeof this.env.POSITION_READER_TOKEN==="string"?"vercel":"direct"
         }));
         return Response.json({ok:true,blockedUntil:next.blockedUntil,
           consecutive429:next.consecutive429});
