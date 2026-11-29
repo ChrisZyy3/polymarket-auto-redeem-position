@@ -1,0 +1,19 @@
+name: One-shot PigsWallet position probe
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - "scripts/probe-position-cross-runtime.mjs"
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.event.pull_request.head.ref == 'diagnostics/positions-cross-runtime-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Single controlled public API read (no retry)
+        run: node scripts/probe-position-cross-runtime.mjs
