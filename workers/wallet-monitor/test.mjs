@@ -161,8 +161,18 @@ assert(unauthorized.status === 401, "status endpoint is protected");
 let scheduled = null;
 worker.scheduled({ scheduledTime: Date.UTC(2026,9,23,3,0,0) }, protectedEnv, { waitUntil: task => { scheduled = task; } });
 await scheduled;
-assert(polled.length === 7 && polled[6].name === "_system_monitor_health_v1",
-  "single Cron checks each wallet once and runs one shared health coordinator");
+const scheduledCalls = polled.slice(3);
+const healthCalls = scheduledCalls.filter(p => new URL(p.url).pathname === "/health");
+const pollCalls = scheduledCalls.filter(p => new URL(p.url).pathname === "/poll");
+const coordinatorCalls = scheduledCalls.filter(p => p.name === "_system_monitor_health_v1" &&
+  new URL(p.url).pathname === "/monitor-health-batch");
+assert(scheduledCalls.length === 7 && healthCalls.length === originals.length &&
+  pollCalls.length === originals.length && coordinatorCalls.length === 1 &&
+  scheduledCalls.slice(0, 3).every(p => new URL(p.url).pathname === "/health") &&
+  scheduledCalls[6].name === "_system_monitor_health_v1" &&
+  originals.every(wallet => healthCalls.filter(p => p.name === wallet).length === 1 &&
+    pollCalls.filter(p => p.name === wallet).length === 1),
+  "single Cron reads local health once, polls each wallet once, and runs one shared coordinator");
 console.log("Passed: multi-wallet parser, duplicate elimination, single-wallet fallback, validation, authorization, independent DO routing, Cron fan-out");
 
 
