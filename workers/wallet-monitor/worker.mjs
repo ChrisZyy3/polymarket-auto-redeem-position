@@ -60,7 +60,7 @@ export class WalletMonitor {
     // public HTTP router. Use a dedicated DO name, never a monitored wallet ID.
     if(url.pathname==="/history-status" && request.method==="GET"){
       const day=url.searchParams.get("date")||"";
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(day))
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
         return Response.json({ok:false,error:"Invalid Beijing day"},{status:400});
       const rows=this.ctx.storage.sql.exec(
         "SELECT address,recorded_at FROM daily_portfolio_history WHERE day=? ORDER BY address",day
@@ -101,7 +101,7 @@ export class WalletMonitor {
     }
     if(url.pathname==="/history-positions" && request.method==="GET"){
       const day=url.searchParams.get("date")||"";
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(day))
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
         return Response.json({ok:false,error:"Invalid Beijing day"},{status:400});
       const rows=this.ctx.storage.sql.exec(
         "SELECT positions_json FROM daily_portfolio_history WHERE day=? ORDER BY address",day
@@ -566,7 +566,7 @@ export default {
           (address?"?address="+address:""),{method:"GET"});
       }else{
         const date=url.searchParams.get("date")||"";
-        if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date))
           return Response.json({error:"Invalid Beijing day"},{status:400});
         internal=await coordinator.fetch("https://internal/history-positions?date="+date,{method:"GET"});
       }

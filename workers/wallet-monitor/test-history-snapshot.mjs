@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { buildDailyHistoryCapture, makePositionHistorySnapshot, validateDailyHistoryCapture } from "./history-snapshot.mjs";
-import { runDailyHistorySnapshot } from "./worker.mjs";
+import { runDailyHistorySnapshot, WalletMonitor } from "./worker.mjs";
+import walletWorker from "./worker.mjs";
 
 const wallets=[
   "0x"+"1".repeat(40),
@@ -101,3 +102,59 @@ const partial=await runDailyHistorySnapshot(partialEnv,fetch,now,now,{balanceRea
 assert.equal(partial.stored,2);
 assert.equal(partial.complete,false);
 console.log("Passed Cloudflare daily history capture, idempotency, same-day validation and no-extra-positions-read tests");
+
+// Exercise the actual Durable Object SQL-backed routes with a deterministic
+// SQLite cursor double. This verifies immutable per-wallet/day writes and
+// the public read-only Worker mirror without relying on a live account.
+const sqlRows=[];
+const sql={
+  exec:(query,...args)=>{
+    if(query.startsWith("CREATE "))return {toArray:()=>[]};
+    if(query.startsWith("SELECT address,recorded_at")){
+      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]).map(x=>({address:x.address,recorded_at:x.recorded_at}))};
+    }
+    if(query.startsWith("SELECT recorded_at")){
+      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]&&x.address===args[1]).map(x=>({recorded_at:x.recorded_at}))};
+    }
+    if(query.startsWith("INSERT INTO daily_portfolio_history")){
+      sqlRows.push({day:args[0],address:args[1],recorded_at:args[2],portfolio_json:args[3],positions_json:args[4]});
+      return {toArray:()=>[]};
+    }
+    if(query.startsWith("SELECT portfolio_json FROM daily_portfolio_history WHERE address")){
+      return {toArray:()=>sqlRows.filter(x=>x.address===args[0]).sort((a,b)=>a.day.localeCompare(b.day)).map(x=>({portfolio_json:x.portfolio_json}))};
+    }
+    if(query.startsWith("SELECT portfolio_json FROM daily_portfolio_history ORDER BY")){
+      return {toArray:()=>sqlRows.slice().sort((a,b)=>a.day.localeCompare(b.day)).map(x=>({portfolio_json:x.portfolio_json}))};
+    }
+    if(query.startsWith("SELECT positions_json FROM daily_portfolio_history")){
+      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]).map(x=>({positions_json:x.positions_json}))};
+    }
+    throw Error("Unexpected SQL in test: "+query);
+  }
+};
+const ctx={id:{toString:()=>"history-test"},blockConcurrencyWhile:fn=>fn(),
+  storage:{sql,get:async()=>undefined,put:async()=>{}}};
+const doEnv={WALLET_ADDRESSES:wallets.join(",")};
+const historyDo=new WalletMonitor(ctx,doEnv);
+const saveRequest=()=>new Request("https://internal/history-save",{method:"POST",
+  headers:{"content-type":"application/json"},body:JSON.stringify(capture)});
+const firstSave=await historyDo.fetch(saveRequest());
+assert.equal(firstSave.status,200);
+assert.equal((await firstSave.json()).stored,true);
+const duplicateSave=await historyDo.fetch(saveRequest());
+assert.equal((await duplicateSave.json()).duplicate,true);
+const statusResponse=await historyDo.fetch(new Request("https://internal/history-status?date=2026-11-30"));
+assert.deepEqual((await statusResponse.json()).wallets.map(x=>x.address),[wallets[0]]);
+const portfolioResponse=await historyDo.fetch(new Request("https://internal/history-portfolio?address="+wallets[0]));
+assert.equal((await portfolioResponse.json()).snapshots.length,1);
+const dailyResponse=await historyDo.fetch(new Request("https://internal/history-positions?date=2026-11-30"));
+assert.equal((await dailyResponse.json()).wallets.length,1);
+const publicEnv={...doEnv,MONITOR:{idFromName:name=>name,get:()=>historyDo}};
+const publicResponse=await walletWorker.fetch(new Request("https://monitor.example/history/portfolio?address="+wallets[0]),publicEnv,{});
+assert.equal(publicResponse.status,200);
+assert.equal(publicResponse.headers.get("cache-control"),"public, max-age=60, stale-while-revalidate=300");
+assert.equal((await publicResponse.json()).snapshots.length,1);
+const denied=await walletWorker.fetch(new Request("https://monitor.example/history/portfolio?address=0x"+"4".repeat(40)),publicEnv,{});
+assert.equal(denied.status,404);
+
+console.log("Passed SQLite Durable Object immutable writes, daily export and public read-only history API");
