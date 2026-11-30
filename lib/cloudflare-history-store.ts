@@ -47,7 +47,7 @@ export async function readDailyPositionHistoryFromCloudflare(
   date: string,
   fetcher: Fetcher = fetch,
 ): Promise<DailyPositionHistory | null> {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) throw new Error("Invalid Cloudflare history date");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid Cloudflare history date");
   const payload = await readJson(baseUrl() + "/positions?date=" + encodeURIComponent(date), fetcher) as
     { version?: unknown; date?: unknown; wallets?: unknown } | null;
   if (payload === null) return null;

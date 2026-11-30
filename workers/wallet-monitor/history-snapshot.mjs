@@ -30,7 +30,10 @@ export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,bala
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day))||!addressPattern.test(wallet)||
      !finite(lastSuccessAt)||Number(lastSuccessAt)<=0||!snapshot||
      Number(snapshot.checkedAt)!==Number(lastSuccessAt)||dayAt(Number(lastSuccessAt)*1000)!==day)
-    throw Error("Daily wallet snapshot is not aligned to the Beijing day");
+    throw Error("Daily wallet snapshot is not aligned to the Beijing day: "+JSON.stringify({
+      day,wallet,lastSuccessAt,checkedAt:snapshot?.checkedAt,expectedDay:finite(lastSuccessAt)?dayAt(Number(lastSuccessAt)*1000):null,
+      addressValid:addressPattern.test(wallet),dayValid:/^\\d{4}-\\d{2}-\\d{2}$/.test(String(day))
+    }));
   const availableBalance=walletBalanceAmount(balance);
   if(availableBalance===null||!finite(snapshot.positionsValue)||Number(snapshot.positionsValue)<0||
      !Number.isInteger(snapshot.positionCount)||snapshot.positionCount<0||
