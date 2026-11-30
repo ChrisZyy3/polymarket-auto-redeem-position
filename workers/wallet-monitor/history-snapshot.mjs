@@ -20,14 +20,14 @@ export function makePositionHistorySnapshot(positions,checkedAt){
 }
 export function walletBalanceAmount(balance){
   if(typeof balance!=="string")return null;
-  const match=/^([0-9][0-9,]*\\.[0-9]{2}) pUSD$/.exec(balance);
+  const match=/^([0-9][0-9,]*\.[0-9]{2}) pUSD$/.exec(balance);
   if(!match)return null;
   const amount=Number(match[1].replace(/,/g,""));
   return Number.isFinite(amount)&&amount>=0?round(amount):null;
 }
 export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,balance){
   const wallet=String(address||"").toLowerCase();
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(day))||!addressPattern.test(wallet)||
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day))||!addressPattern.test(wallet)||
      !finite(lastSuccessAt)||Number(lastSuccessAt)<=0||!snapshot||
      Number(snapshot.checkedAt)!==Number(lastSuccessAt)||dayAt(Number(lastSuccessAt)*1000)!==day)
     throw Error("Daily wallet snapshot is not aligned to the Beijing day");
@@ -57,7 +57,7 @@ export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,bala
 export function validateDailyHistoryCapture(body){
   try{
     const {day,portfolio,walletPositions}=body||{};
-    if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(day))||
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day))||
        !portfolio||!walletPositions||!addressPattern.test(String(portfolio.address||"").toLowerCase())||
        String(portfolio.address).toLowerCase()!==String(walletPositions.address||"").toLowerCase()||
        !Number.isFinite(Date.parse(portfolio.recordedAt))||portfolio.recordedAt!==walletPositions.recordedAt||
