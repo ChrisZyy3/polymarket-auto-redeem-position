@@ -30,10 +30,7 @@ export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,bala
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day))||!addressPattern.test(wallet)||
      !finite(lastSuccessAt)||Number(lastSuccessAt)<=0||!snapshot||
      Number(snapshot.checkedAt)!==Number(lastSuccessAt)||dayAt(Number(lastSuccessAt)*1000)!==day)
-    throw Error("Daily wallet snapshot is not aligned to the Beijing day: "+JSON.stringify({
-      day,wallet,lastSuccessAt,checkedAt:snapshot?.checkedAt,expectedDay:finite(lastSuccessAt)?dayAt(Number(lastSuccessAt)*1000):null,
-      addressValid:addressPattern.test(wallet),dayValid:/^\\d{4}-\\d{2}-\\d{2}$/.test(String(day))
-    }));
+    throw Error("Daily wallet snapshot is not aligned to the Beijing day");
   const availableBalance=walletBalanceAmount(balance);
   if(availableBalance===null||!finite(snapshot.positionsValue)||Number(snapshot.positionsValue)<0||
      !Number.isInteger(snapshot.positionCount)||snapshot.positionCount<0||
@@ -76,6 +73,8 @@ export function validateDailyHistoryCapture(body){
          (p.value!==null&&(!finite(p.value)||Number(p.value)<0)))return false;
       tokens.add(p.tokenId);
     }
-    return Math.abs(Number(portfolio.totalBalance)-Number(portfolio.positionsValue)-Number(portfolio.availableBalance))<0.00001;
+    const pointValue=walletPositions.positions.reduce((sum,p)=>sum+Number(p.value),0);
+    return Math.abs(pointValue-Number(portfolio.positionsValue))<0.01 &&
+      Math.abs(Number(portfolio.totalBalance)-Number(portfolio.positionsValue)-Number(portfolio.availableBalance))<0.00001;
   }catch{return false;}
 }

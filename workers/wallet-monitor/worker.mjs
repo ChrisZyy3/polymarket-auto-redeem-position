@@ -6,7 +6,6 @@ import { healthSummary, HEALTH_STALE_SECONDS } from "./health.mjs";
 import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-schedule.mjs";
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
-import { walletBalanceAmount } from "./asset-digest.mjs";
 import { buildDailyHistoryCapture, validateDailyHistoryCapture } from "./history-snapshot.mjs";
 
 // One configured wallet per Durable Object. Preserve the legacy address as a fallback.
@@ -71,7 +70,8 @@ export class WalletMonitor {
     if(url.pathname==="/history-save" && request.method==="POST"){
       try{
         const body=await request.json();
-        if(!validateDailyHistoryCapture(body))
+        if(!validateDailyHistoryCapture(body) ||
+           !walletAddresses(this.env).includes(String(body?.portfolio?.address||"").toLowerCase()))
           return Response.json({ok:false,error:"Invalid daily history capture"},{status:400});
         const existing=this.ctx.storage.sql.exec(
           "SELECT recorded_at FROM daily_portfolio_history WHERE day=? AND address=?",
