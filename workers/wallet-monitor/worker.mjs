@@ -6,6 +6,7 @@ import { healthSummary, HEALTH_STALE_SECONDS } from "./health.mjs";
 import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-schedule.mjs";
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
+import { buildDailyHistoryCapture, validateDailyHistoryCapture } from "./history-snapshot.mjs";
 
 // One configured wallet per Durable Object. Preserve the legacy address as a fallback.
 export function walletAddresses(env) {
@@ -32,6 +33,14 @@ export class WalletMonitor {
     this.ctx = ctx;
     this.env = env;
     this.running = null;
+    // WalletMonitor is already SQLite-backed in production. Unit-test
+    // doubles may omit blockConcurrencyWhile/sql; production history DOs do not.
+    if(typeof ctx.blockConcurrencyWhile==="function" && typeof ctx.storage?.sql?.exec==="function"){
+      ctx.blockConcurrencyWhile(async () => {
+        ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, PRIMARY KEY(day,address))");
+        ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS daily_portfolio_history_address_date ON daily_portfolio_history(address,day)");
+      });
+    }
   }
 
   async alarm() {
@@ -49,6 +58,56 @@ export class WalletMonitor {
     const url = new URL(request.url);
     // These endpoints are reachable only through this Worker binding, not the
     // public HTTP router. Use a dedicated DO name, never a monitored wallet ID.
+    if(url.pathname==="/history-status" && request.method==="GET"){
+      const day=url.searchParams.get("date")||"";
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
+        return Response.json({ok:false,error:"Invalid Beijing day"},{status:400});
+      const rows=this.ctx.storage.sql.exec(
+        "SELECT address,recorded_at FROM daily_portfolio_history WHERE day=? ORDER BY address",day
+      ).toArray();
+      return Response.json({ok:true,date:day,wallets:rows});
+    }
+    if(url.pathname==="/history-save" && request.method==="POST"){
+      try{
+        const body=await request.json();
+        if(!validateDailyHistoryCapture(body) ||
+           !walletAddresses(this.env).includes(String(body?.portfolio?.address||"").toLowerCase()))
+          return Response.json({ok:false,error:"Invalid daily history capture"},{status:400});
+        const existing=this.ctx.storage.sql.exec(
+          "SELECT recorded_at FROM daily_portfolio_history WHERE day=? AND address=?",
+          body.day,body.portfolio.address
+        ).toArray();
+        if(existing.length)
+          return Response.json({ok:true,stored:false,duplicate:true,recordedAt:existing[0].recorded_at});
+        this.ctx.storage.sql.exec(
+          "INSERT INTO daily_portfolio_history(day,address,recorded_at,portfolio_json,positions_json) VALUES(?,?,?,?,?)",
+          body.day,body.portfolio.address,body.portfolio.recordedAt,
+          JSON.stringify(body.portfolio),JSON.stringify(body.walletPositions)
+        );
+        return Response.json({ok:true,stored:true});
+      }catch(error){
+        console.error("wallet_history_store_failed",String(error?.message||"error").slice(0,120));
+        return Response.json({ok:false,error:"History storage failed"},{status:502});
+      }
+    }
+    if(url.pathname==="/history-portfolio" && request.method==="GET"){
+      const address=url.searchParams.get("address")?.toLowerCase();
+      if(address && !/^0x[a-f0-9]{40}$/.test(address))
+        return Response.json({ok:false,error:"Invalid wallet"},{status:400});
+      const rows=address
+        ? this.ctx.storage.sql.exec("SELECT portfolio_json FROM daily_portfolio_history WHERE address=? ORDER BY day",address).toArray()
+        : this.ctx.storage.sql.exec("SELECT portfolio_json FROM daily_portfolio_history ORDER BY day,address").toArray();
+      return Response.json({version:1,snapshots:rows.map(row=>JSON.parse(row.portfolio_json))});
+    }
+    if(url.pathname==="/history-positions" && request.method==="GET"){
+      const day=url.searchParams.get("date")||"";
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
+        return Response.json({ok:false,error:"Invalid Beijing day"},{status:400});
+      const rows=this.ctx.storage.sql.exec(
+        "SELECT positions_json FROM daily_portfolio_history WHERE day=? ORDER BY address",day
+      ).toArray();
+      return Response.json({version:1,date:day,wallets:rows.map(row=>JSON.parse(row.positions_json))});
+    }
     if(url.pathname==="/digest-state"){
       const state=await this.ctx.storage.get("monitor");
       return Response.json({ok:true,date:state?.lastDailyDate??null});
@@ -185,6 +244,13 @@ export class WalletMonitor {
         lastSuccessAt:state?.lastSuccessAt??null,
         snapshot:state?.dailySnapshot??null,
         ...(eventDrivenEnabled(this.env)?{positionRefreshNeededAt:state?.positionRefreshNeededAt??null}:{})});
+    }
+    if (url.pathname === "/history-snapshot" && request.method === "GET") {
+      const state=await this.ctx.storage.get("monitor");
+      return Response.json({ok:Boolean(state?.positionHistorySnapshot),
+        lastSuccessAt:state?.lastSuccessAt??null,
+        positionRefreshNeededAt:state?.positionRefreshNeededAt??null,
+        snapshot:state?.positionHistorySnapshot??null});
     }
     if (url.pathname === "/auto-sell-plans" && request.method === "GET") {
       const saved=await this.ctx.storage.get("monitor");
@@ -348,6 +414,58 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
   return r.json();
 }
 
+export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance}={}){
+  if(!eventDrivenEnabled(env))return {skipped:"hybrid_reader_disabled"};
+  if(!digestWindow(ms)||digestDate(ms)!==digestDate(observedAtMs))return {skipped:"outside_window"};
+  const day=digestDate(observedAtMs),now=Math.floor(observedAtMs/1000);
+  const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_portfolio_history_v1"));
+  const readStatus=async()=>{
+    const response=await coordinator.fetch("https://internal/history-status?date="+day);
+    if(!response.ok)throw Error("History coordinator unavailable");
+    return response.json();
+  };
+  const initial=await readStatus();
+  const saved=new Set((initial.wallets||[]).map(row=>String(row.address).toLowerCase()));
+  const wasComplete=walletAddresses(env).every(wallet=>saved.has(wallet));
+  let stored=0,deferred=0;
+  for(const wallet of walletAddresses(env)){
+    if(saved.has(wallet))continue;
+    try{
+      const response=await instance(env,wallet).fetch("https://internal/history-snapshot?wallet="+wallet,{method:"GET"});
+      if(!response.ok)throw Error("Wallet history snapshot unavailable");
+      const row=await response.json();
+      const checked=Number(row.lastSuccessAt);
+      if(row.ok!==true||row.positionRefreshNeededAt||!row.snapshot||
+         !Number.isFinite(checked)||checked<=0||checked>now+60||now-checked>20*60||
+         digestDate(checked*1000)!==day||Number(row.snapshot.checkedAt)!==checked){
+        deferred++;continue;
+      }
+      const balance=await balanceReader(fetcher,wallet);
+      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance);
+      const responseSave=await coordinator.fetch("https://internal/history-save",{
+        method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(capture)
+      });
+      if(!responseSave.ok)throw Error("History snapshot persistence failed");
+      const result=await responseSave.json();
+      if(result.stored===true){stored++;saved.add(wallet);}
+      else if(result.duplicate===true)saved.add(wallet);
+      else deferred++;
+    }catch(error){
+      deferred++;
+      console.error("wallet_history_snapshot_deferred",JSON.stringify({
+        day,wallet:walletLabel(wallet),reason:error?.name||"error"
+      }));
+    }
+  }
+  const final=await readStatus();
+  const complete=walletAddresses(env).every(wallet=>
+    (final.wallets||[]).some(row=>String(row.address).toLowerCase()===wallet));
+  if(stored||(complete&&!wasComplete))console.info("wallet_history_snapshot",JSON.stringify({
+    day,stored,complete,deferred,coverage:(final.wallets||[]).length
+  }));
+  return {day,stored,complete,deferred};
+}
+
 export async function runDailyDigest(env, fetcher=fetch, ms=Date.now(), observedAtMs=ms) {
   if(String(env.DAILY_REPORT_ENABLED??"true")!=="true")
     return {skipped:"disabled"};
@@ -402,6 +520,17 @@ export default {
         console.error("wallet_health_coordinator_deferred",
           String(error?.message||"error").slice(0,150));
       }
+      // The daily history writer reuses the exact full-position snapshots
+      // already stored by each wallet DO. It never issues a second positions read.
+      try {
+        const observedAtMs=Date.now();
+        await runDailyHistorySnapshot(env,fetch,
+          Number.isFinite(_event?.scheduledTime)?_event.scheduledTime:observedAtMs,
+          observedAtMs);
+      } catch(error) {
+        console.error("wallet_history_snapshot_deferred",
+          String(error?.message||"error").slice(0,140));
+      }
       if (!result.ok) {
         const failed = result.wallets.filter(r => !r.ok).map(r => r.wallet);
         throw new Error("Wallet monitor poll failed for: " + failed.join(", "));
@@ -423,7 +552,30 @@ export default {
   },
 
   async fetch(request, env) {
-    const path = new URL(request.url).pathname;
+    const url=new URL(request.url);
+    const path = url.pathname;
+    // Public, read-only history mirrors contain only the same public wallet
+    // snapshots already archived in the public GitHub repository.
+    if(request.method==="GET"&&["/history/portfolio","/history/positions"].includes(path)){
+      const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_portfolio_history_v1"));
+      let internal;
+      if(path==="/history/portfolio"){
+        const address=url.searchParams.get("address")?.toLowerCase();
+        if(address&&!walletAddresses(env).includes(address))
+          return Response.json({error:"Wallet not found"},{status:404});
+        internal=await coordinator.fetch("https://internal/history-portfolio"+
+          (address?"?address="+address:""),{method:"GET"});
+      }else{
+        const date=url.searchParams.get("date")||"";
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date))
+          return Response.json({error:"Invalid Beijing day"},{status:400});
+        internal=await coordinator.fetch("https://internal/history-positions?date="+date,{method:"GET"});
+      }
+      const headers=new Headers(internal.headers);
+      headers.set("cache-control","public, max-age=60, stale-while-revalidate=300");
+      headers.set("x-history-source","cloudflare-durable-object");
+      return new Response(internal.body,{status:internal.status,headers});
+    }
     // Independent external watchdog: intentionally exposes only aggregate
     // health and count. All other routes remain fully authenticated.
     if (request.method === "GET" && path === "/health") {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolveHistorySource } from "../lib/history-source";
 import { readPortfolioHistoryFromRawUrl } from "../lib/github-history-store";
+import { readPortfolioHistoryFromCloudflare, readDailyPositionHistoryFromCloudflare } from "../lib/cloudflare-history-store";
 
 const expected = {kind:"github",repository:"ChrisZyy3/polymarket-auto-redeem-position",branch:"main"};
 test("preview and production use current main without custom environment variables",()=>{
@@ -39,5 +40,27 @@ test("remote history rejects HTTP failures and malformed responses",async()=>{
     await assert.rejects(readPortfolioHistoryFromRawUrl(options),/read failed/);
     globalThis.fetch=async()=>Response.json({version:1});
     await assert.rejects(readPortfolioHistoryFromRawUrl(options),/Invalid GitHub portfolio history/);
+  } finally { globalThis.fetch=original; }
+});
+
+test("Cloudflare history API reads are validated and redirects fail closed", async () => {
+  const address="0x1111111111111111111111111111111111111111";
+  const portfolio={version:1,snapshots:[{address,recordedAt:"2026-11-30T00:00:00.000Z",totalBalance:100,positionsValue:90,availableBalance:10,positionCount:1}]};
+  const daily={version:1,date:"2026-11-30",wallets:[{address,recordedAt:"2026-11-30T00:00:00.000Z",positions:[{tokenId:"1",price:.9,size:100,value:90}]}]};
+  const original=globalThis.fetch;
+  try {
+    globalThis.fetch=async(url,init)=>{
+      assert.equal(init?.redirect,"manual");
+      assert.match(String(url),/polymarket-wallet-monitor.*history/);
+      return Response.json(String(url).includes("/portfolio")?portfolio:daily);
+    };
+    assert.deepEqual(await readPortfolioHistoryFromCloudflare(address),portfolio);
+    assert.deepEqual(await readDailyPositionHistoryFromCloudflare("2026-11-30"),daily);
+    globalThis.fetch=async()=>new Response(null,{status:302,headers:{location:"https://example.com"}});
+    await assert.rejects(readPortfolioHistoryFromCloudflare(address),/redirect refused/);
+    globalThis.fetch=async()=>Response.json({version:1,snapshots:[{address}]});
+    await assert.rejects(readPortfolioHistoryFromCloudflare(address),/Invalid Cloudflare portfolio history/);
+    globalThis.fetch=async()=>new Response("",{status:404});
+    assert.equal(await readDailyPositionHistoryFromCloudflare("2026-11-30"),null);
   } finally { globalThis.fetch=original; }
 });

@@ -328,3 +328,14 @@ Cloudflare keeps the five-minute Cron, Durable Objects, alert deduplication and 
 Activity Retry-After is persisted independently of wallet positions. A transient activity failure does not mark a still-fresh feed unhealthy until three failures or the 20-minute age limit. Holding-reward eligibility is matched to each condition, even when multiple held outcomes share one event slug; each slug is read once per APR check.
 
 Worker outbound requests use redirect:manual, explicitly rejecting 3xx. The Workers Fetch API does not implement redirect:error; do not use it in Worker modules. The Vercel Node runtime has its separate read policy.
+
+
+## V3.2 daily history source
+
+The existing five-minute Cron also captures the daily 08:00 Beijing history after each wallet's real full-position refresh succeeds. It reuses the same position response stored in that wallet's Durable Object and reads the pUSD cash balance once; it does not issue a second positions request. A dedicated SQLite table in the existing Durable Object namespace stores one immutable snapshot per configured wallet and Beijing calendar day.
+
+Read-only public endpoints:
+- /history/portfolio?address=0x... returns portfolio history for a configured wallet (omit address for all configured wallets).
+- /history/positions?date=YYYY-MM-DD returns the daily per-token snapshot.
+
+These records are the primary Dashboard source. The Dashboard merges them with the public GitHub JSON archive, preferring Cloudflare for dates captured there and using GitHub for older dates or Cloudflare outages. The GitHub Actions history workflow mirrors Cloudflare records into the existing JSON files first; it falls back to direct capture only for wallets still missing or when the Cloudflare history endpoint is unavailable. No additional binding, database, secret or cron product is required. The existing ServerChan digest/outbox and five-minute activity polling are unchanged.
