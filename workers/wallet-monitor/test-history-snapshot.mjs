@@ -72,7 +72,7 @@ const balanceReader=async(_fetcher,_wallet)=>{
   balanceCalls++;
   return rpcUnavailable?null:"100.00 pUSD";
 };
-const before=await runDailyHistorySnapshot(env,fetch,Date.parse("2026-11-30T07:55:00Z"),now,{balanceReader});
+const before=await runDailyHistorySnapshot(env,fetch,Date.parse("2026-11-29T23:55:00Z"),now,{balanceReader});
 assert.equal(before.skipped,"outside_window");
 assert.equal(records.size,0);
 const result=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader});
