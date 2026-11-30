@@ -1,6 +1,20 @@
 name: Record Portfolio History
 
 on:
+  # GitHub scheduled runs can be delayed or skipped. A targeted push fallback
+  # runs once when this workflow or snapshot implementation changes, including
+  # the merge that installs this safeguard. Data commits do not match these paths.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/portfolio-history.yml"
+      - "scripts/record-portfolio-snapshot.ts"
+      - "lib/portfolio-snapshot.ts"
+      - "lib/portfolio-history.ts"
+      - "lib/position-history-file.ts"
+      - "lib/position-change.ts"
+      - "lib/snapshot-coverage.ts"
+      - "lib/portfolio-addresses.ts"
   schedule:
     # 01:10 UTC = 北京时间 09:10
     - cron: "10 1 * * *"
