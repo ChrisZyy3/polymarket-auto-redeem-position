@@ -34,13 +34,14 @@ export class WalletMonitor {
     this.ctx = ctx;
     this.env = env;
     this.running = null;
-    // WalletMonitor is already a SQLite-backed Durable Object. The same
-    // schema is initialized in each instance; only the dedicated history
-    // coordinator uses these tables.
-    ctx.blockConcurrencyWhile(async () => {
-      ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, PRIMARY KEY(day,address))");
-      ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS daily_portfolio_history_address_date ON daily_portfolio_history(address,day)");
-    });
+    // WalletMonitor is already SQLite-backed in production. Unit-test
+    // doubles may omit blockConcurrencyWhile/sql; production history DOs do not.
+    if(typeof ctx.blockConcurrencyWhile==="function" && typeof ctx.storage?.sql?.exec==="function"){
+      ctx.blockConcurrencyWhile(async () => {
+        ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, PRIMARY KEY(day,address))");
+        ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS daily_portfolio_history_address_date ON daily_portfolio_history(address,day)");
+      });
+    }
   }
 
   async alarm() {
