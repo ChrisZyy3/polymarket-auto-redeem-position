@@ -14,6 +14,7 @@ import { primaryV2Positions, primaryV2Activity,
   legacyActivityIdentities, cutoverIdentity } from "./data-api-v2-primary.mjs";
 import { compareV2Positions } from "./v2-shadow.mjs";
 import { summarizeWalletPositions } from "./asset-digest.mjs";
+import { makePositionHistorySnapshot } from "./history-snapshot.mjs";
 import { findRedeemReminders, redemptionReminder } from "./redeem-reminders.mjs";
 import { inspectPriceRisk, priceRiskMessage } from "./price-risk.mjs";
 import { inspectLowApy, lowApyMessage } from "./low-apy.mjs";
@@ -626,6 +627,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       positions: tracked,
       positionSnapshots: snapshotHoldings(positions),
       dailySnapshot: summarizeWalletPositions(positions,now),
+      positionHistorySnapshot: makePositionHistorySnapshot(positions,now),
       redeemTrackers: findRedeemReminders(positions,null,now).trackers,
       priceRiskTrackers: inspectPriceRisk(positions,null,now).trackers,
       lowApyState: { lastCheckedAt: now, tokens: {} },
@@ -818,6 +820,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     lowApyState: lowApy.state,
     autoSellPlan,
     dailySnapshot,
+    positionHistorySnapshot: makePositionHistorySnapshot(positions,now),
     ...(eventMode?{...activitySuccessPatch(state,now),eventHoldings:cacheHoldings(positions,minimum,tracked),
       eventBaselineAt:state.eventBaselineAt??now,
       positionRefreshNeededAt:reconcile?now:null,
