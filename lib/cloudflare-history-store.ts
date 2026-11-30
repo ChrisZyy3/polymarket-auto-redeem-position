@@ -2,7 +2,7 @@ import type { PortfolioHistory, PortfolioSnapshot } from "./portfolio-history";
 import type { DailyPositionHistory } from "./position-change";
 
 const DEFAULT_BASE = "https://polymarket-wallet-monitor.chriszyy3.workers.dev/history";
-const baseUrl = () => (process.env.CLOUDFLARE_HISTORY_BASE_URL?.trim() || DEFAULT_BASE).replace(/\\/+$/, "");
+const baseUrl = () => (process.env.CLOUDFLARE_HISTORY_BASE_URL?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
 type Fetcher = typeof fetch;
 const addressPattern = /^0x[a-fA-F0-9]{40}$/;
 
