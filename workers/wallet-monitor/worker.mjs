@@ -426,6 +426,7 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
   };
   const initial=await readStatus();
   const saved=new Set((initial.wallets||[]).map(row=>String(row.address).toLowerCase()));
+  const wasComplete=walletAddresses(env).every(wallet=>saved.has(wallet));
   let stored=0,deferred=0;
   for(const wallet of walletAddresses(env)){
     if(saved.has(wallet))continue;
@@ -459,7 +460,7 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
   const final=await readStatus();
   const complete=walletAddresses(env).every(wallet=>
     (final.wallets||[]).some(row=>String(row.address).toLowerCase()===wallet));
-  if(stored||deferred||complete)console.info("wallet_history_snapshot",JSON.stringify({
+  if(stored||(complete&&!wasComplete))console.info("wallet_history_snapshot",JSON.stringify({
     day,stored,complete,deferred,coverage:(final.wallets||[]).length
   }));
   return {day,stored,complete,deferred};

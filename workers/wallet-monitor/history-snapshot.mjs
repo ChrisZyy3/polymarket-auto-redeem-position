@@ -63,7 +63,7 @@ export function validateDailyHistoryCapture(body){
        !Number.isFinite(Date.parse(portfolio.recordedAt))||portfolio.recordedAt!==walletPositions.recordedAt||
        dayAt(Date.parse(portfolio.recordedAt))!==day||
        !["totalBalance","positionsValue","availableBalance"].every(k=>finite(portfolio[k])&&Number(portfolio[k])>=0)||
-       !Number.isInteger(portfolio.positionCount)||portfolio.positionCount<0||
+       !Number.isInteger(portfolio.positionCount)||portfolio.positionCount<walletPositions.positions?.length||
        !Array.isArray(walletPositions.positions)||walletPositions.positions.length>10000)return false;
     const tokens=new Set();
     for(const p of walletPositions.positions){
