@@ -149,7 +149,9 @@ const portfolioResponse=await historyDo.fetch(new Request("https://internal/hist
 assert.equal((await portfolioResponse.json()).snapshots.length,1);
 const dailyResponse=await historyDo.fetch(new Request("https://internal/history-positions?date=2026-11-30"));
 assert.equal((await dailyResponse.json()).wallets.length,1);
-const publicEnv={...doEnv,MONITOR:{idFromName:name=>name,get:()=>historyDo}};
+const publicEnv={...doEnv,MONITOR:{idFromName:name=>name,get:()=>({
+  fetch:(input,init)=>historyDo.fetch(input instanceof Request?input:new Request(input,init))
+})}};
 const publicResponse=await walletWorker.fetch(new Request("https://monitor.example/history/portfolio?address="+wallets[0]),publicEnv,{});
 assert.equal(publicResponse.status,200);
 assert.equal(publicResponse.headers.get("cache-control"),"public, max-age=60, stale-while-revalidate=300");
