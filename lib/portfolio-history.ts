@@ -2,6 +2,8 @@ import { previousShanghaiCalendarDay, shanghaiCalendarDay } from "./position-cha
 
 export interface PortfolioSnapshot {
   recordedAt: string;
+  /** Acquisition interval, not an atomic valuation; absent on legacy rows. */
+  captureWindow?: {startedAt:string;endedAt:string};
   address: string;
   totalBalance: number;
   positionsValue: number;
@@ -22,6 +24,11 @@ export interface CashFlowPerformanceInfo {
   withdrawalsSinceStart: number | null;
   netDepositSinceStart: number | null;
   moneyWeightedAnnualizedSinceStart: number | null;
+  verification?: "indexed-only";
+  legacySnapshotCount?: number;
+  matchedInternalTransfers?: number | null;
+  periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number}|null>;
+  nav?: {points:{recordedAt:string;index:number;drawdown:number}[];maxDrawdown:number} | null;
 }
 export interface PortfolioHistoryMetrics {
   cashFlow?: CashFlowPerformanceInfo;

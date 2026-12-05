@@ -21,6 +21,7 @@ export async function capturePortfolioSnapshotWithPositions(
     fetchCurrentPositions(address, 0),
     fetchCashBalance(address),
   ]);
+  const captureWindow={startedAt:recordedAt.toISOString(),endedAt:new Date().toISOString()};
   const positionsValue = positions.reduce(
     (total, position) => total + position.currentValue,
     0,
@@ -43,6 +44,7 @@ export async function capturePortfolioSnapshotWithPositions(
     portfolio: {
       recordedAt: recordedAt.toISOString(),
       address: normalizedAddress,
+      captureWindow,
       totalBalance: roundAmount(positionsValue + availableBalance),
       positionsValue: roundAmount(positionsValue),
       availableBalance: roundAmount(availableBalance),

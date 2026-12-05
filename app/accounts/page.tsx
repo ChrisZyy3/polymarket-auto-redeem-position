@@ -30,12 +30,17 @@ export default function AllAccountsPage(){
    controller.current?.abort();const current=new AbortController();controller.current=current;
    setLoading(true);setError("");setRegistry(null);setAccounts([]);
    try{
-     const response=await fetch("/api/portfolio-accounts",{cache:"no-store",signal:current.signal});
+     const response=await fetch("/api/portfolio-accounts?registry=1",{cache:"no-store",signal:current.signal});
      if(!response.ok)throw Error("Tracked accounts unavailable");
      const list=await response.json() as Registry;
      if(!Array.isArray(list.addresses)||!list.addresses.length||list.addresses.length>10||list.addresses.some(a=>typeof a!=="string"||!/^0x[0-9a-f]{40}$/i.test(a))||new Set(list.addresses.map(a=>a.toLowerCase())).size!==list.addresses.length)throw Error("Invalid accounts");
      if(current.signal.aborted)return;
      setRegistry(list);
+     // Historical accounting must not delay live position reads.
+     void fetch("/api/portfolio-accounts",{cache:"no-store",signal:AbortSignal.any([current.signal,AbortSignal.timeout(25000)])})
+       .then(async response=>response.ok?await response.json() as Registry:null)
+       .then(result=>{if(!current.signal.aborted&&result&&JSON.stringify(result.addresses)===JSON.stringify(list.addresses))setRegistry(result);})
+       .catch(()=>{/* history remains unavailable, live positions continue */});
      // Sequential reads deliberately avoid multiplying upstream rate-limit pressure.
      const results:Account[]=[];
      for(const [index,address] of list.addresses.entries()){
@@ -105,6 +110,9 @@ export default function AllAccountsPage(){
     {[[en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart],[en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d],[en?"7 days":"7日变化",metrics?.balanceChange7d,metrics?.change7d],[en?"30 days":"30日变化",metrics?.balanceChange30d,metrics?.change30d]].map(([label,amount,rate])=><div className="ui-history-metric" key={String(label)}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount as number|null|undefined,rate as number|null|undefined)}</p></div>)}
    </div>
    <p className="ui-risk-note">{en?"Only common snapshot days; investment P/L excludes reported cash flows. Linked Modified Dietz uses actual per-wallet times; asynchronous valuations are approximate.":"仅汇总共同快照日；投资盈亏扣除官方入出金，按各钱包实际快照时间估算链式 Modified Dietz；错峰估值为近似。"} {metrics?.latestRecordedAt?new Date(metrics.latestRecordedAt).toLocaleString("en-GB",{timeZone:"Asia/Shanghai"}):"—"}</p>
+   {metrics?.cashFlow&&<p className="ui-risk-note">{en?"Indexed activity estimates, not independently reconciled. Gross flows exclude only uniquely matched internal pairs.":"官方索引估算，尚未独立对账。总入出金仅扣除唯一配对的内部划转。"} {metrics.cashFlow.matchedInternalTransfers!=null?(en?"Matched transfers: ":"已配对内部划转：")+formatUsd(metrics.cashFlow.matchedInternalTransfers):""}</p>}
+   {metrics?.cashFlow?.periods&&<p className="ui-risk-note">{(["d7","d30"] as const).map(k=>metrics.cashFlow?.periods?.[k]?k.slice(1)+"D: "+metrics.cashFlow.periods[k]!.elapsedDays.toFixed(2)+(en?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
+   {metrics?.cashFlow?.nav&&<p className="ui-risk-note">{en?"Estimated net value (base 100)":"估算净值（基准100）"} {metrics.cashFlow.nav.points.at(-1)?.index.toFixed(3)} · {en?"Max observed drawdown":"最大观测回撤"} {(metrics.cashFlow.nav.maxDrawdown*100).toFixed(2)}%</p>}
    {metrics?.cashFlow&&<p className="ui-risk-note" role="status">{metrics.cashFlow.status==="complete"?(en?"Net deposits since first common day: ":"共同记录以来净入金：")+formatUsd(metrics.cashFlow.netDepositSinceStart):(en?"Cash-flow history incomplete; unverified returns hidden.":"资金流水不完整；未核实收益已隐藏。")}</p>}
    </CollapsibleCard>
    <PortfolioHistoryChart snapshots={registry?.history?.snapshots??[]} language={language} cardId="accounts.history-chart"/>

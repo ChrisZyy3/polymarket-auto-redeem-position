@@ -25,7 +25,7 @@ export function walletBalanceAmount(balance){
   const amount=Number(match[1].replace(/,/g,""));
   return Number.isFinite(amount)&&amount>=0?round(amount):null;
 }
-export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,balance){
+export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,balance,balanceObservedAtMs){
   const wallet=String(address||"").toLowerCase();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(day))||!addressPattern.test(wallet)||
      !finite(lastSuccessAt)||Number(lastSuccessAt)<=0||!snapshot||
@@ -47,6 +47,7 @@ export function buildDailyHistoryCapture(day,address,lastSuccessAt,snapshot,bala
   const recordedAt=new Date(Number(lastSuccessAt)*1000).toISOString();
   const portfolio={
     recordedAt,address:wallet,totalBalance:round(positionsValue+availableBalance),
+    ...(balanceObservedAtMs===undefined?{}:{captureWindow:{startedAt:recordedAt,endedAt:new Date(balanceObservedAtMs).toISOString()}}),
     positionsValue,availableBalance,positionCount:Number(snapshot.positionCount)
   };
   const walletPositions={recordedAt,address:wallet,positions:snapshot.positions};
@@ -65,6 +66,10 @@ export function validateDailyHistoryCapture(body){
        !["totalBalance","positionsValue","availableBalance"].every(k=>finite(portfolio[k])&&Number(portfolio[k])>=0)||
        !Number.isInteger(portfolio.positionCount)||portfolio.positionCount<walletPositions.positions?.length||
        !Array.isArray(walletPositions.positions)||walletPositions.positions.length>10000)return false;
+    if(Object.hasOwn(portfolio,"captureWindow")){
+      const a=Date.parse(portfolio.captureWindow?.startedAt),b=Date.parse(portfolio.captureWindow?.endedAt);
+      if(!Number.isFinite(a)||!Number.isFinite(b)||a!==Date.parse(portfolio.recordedAt)||b<a||dayAt(b)!==day)return false;
+    }
     const tokens=new Set();
     for(const p of walletPositions.positions){
       if(!p||typeof p.tokenId!=="string"||!p.tokenId||tokens.has(p.tokenId)||

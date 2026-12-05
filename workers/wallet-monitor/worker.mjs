@@ -414,7 +414,7 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
   return r.json();
 }
 
-export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance}={}){
+export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance,clock=Date.now}={}){
   if(!eventDrivenEnabled(env))return {skipped:"hybrid_reader_disabled"};
   if(!digestWindow(ms)||digestDate(ms)!==digestDate(observedAtMs))return {skipped:"outside_window"};
   const day=digestDate(observedAtMs),now=Math.floor(observedAtMs/1000);
@@ -441,7 +441,7 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
         deferred++;continue;
       }
       const balance=await balanceReader(fetcher,wallet);
-      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance);
+      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,clock());
       const responseSave=await coordinator.fetch("https://internal/history-save",{
         method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(capture)
       });

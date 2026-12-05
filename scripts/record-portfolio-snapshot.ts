@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { appendFile } from "node:fs/promises";
+import { archiveCapturePhase } from "../lib/archive-capture-window";
 
 import { appendSnapshot } from "../lib/portfolio-history";
 import { readPortfolioHistory, writePortfolioHistory } from "../lib/portfolio-history-file";
@@ -17,6 +19,9 @@ async function main(): Promise<void> {
   );
   const day = shanghaiCalendarDay(new Date());
   const verifyOnly = process.argv.includes("--verify-only");
+  // Delayed schedules can start before the intended Beijing capture window.
+  const pending=async()=>{if(process.env.GITHUB_OUTPUT)await appendFile(process.env.GITHUB_OUTPUT,"pending=true\n");};
+  if(!verifyOnly&&archiveCapturePhase(new Date())==="not_due"){await pending();console.log("Before 08:00 Beijing; daily capture not due.");return;}
   const [diskHistory, diskDaily] = await Promise.all([
     readPortfolioHistory(), readDailyPositionHistoryLocal(day),
   ]);
@@ -57,6 +62,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  if(archiveCapturePhase(new Date())!=="fallback"){
+    if(!sameJson(history,diskHistory))await writePortfolioHistory(history);
+    if(daily&&!sameJson(daily,diskDaily))await writeDailyPositionHistoryLocal(daily);
+    await pending();
+    console.log("Cloudflare morning capture still pending; no direct fallback before 09:30 Beijing.");
+    return;
+  }
   // Capture only wallets missing from both the Cloudflare primary and GitHub
   // archive. Sequential requests avoid an upstream burst during backup.
   const captured: PortfolioCapture[] = [];
