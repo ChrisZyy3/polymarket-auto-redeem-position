@@ -37,12 +37,19 @@ test("linked returns retain investment gains and XIRR no-flow case",()=>{
  const m=adjustedHistoryMetrics([s,e,x],[s,e,x],[A],[cover([flow(100,"DEPOSIT",end+DAY/2)],A,start,end+DAY)],new Date(end+DAY+1));
  assert.equal(m.balanceChangeSinceStart,2);nearly(m.changeSinceStart,1.01*(1+1/151)-1);
 });
-test("official activity query disables default exclusion and validates rows",async()=>{
+test("official v2 activity query disables exclusion, walks cursors and classifies tips",async()=>{
+ let calls=0;
  const result=await fetchCashFlowCoverage(A,start,end,async url=>{
-  assert.equal(url.pathname,"/activity");assert.equal(url.searchParams.get("type"),"DEPOSIT,WITHDRAWAL");assert.equal(url.searchParams.get("excludeDepositsWithdrawals"),"false");
-  return {data:[{proxyWallet:A,type:"DEPOSIT",timestamp:(start+1000)/1000,usdcSize:25,transactionHash:hash}],source:"network",observedAt:new Date().toISOString()};
+  calls++;
+  assert.equal(url.pathname,"/v2/activity");assert.equal(url.searchParams.get("type"),"DEPOSIT,WITHDRAWAL,TIP");
+  assert.equal(url.searchParams.get("exclude_deposits_withdrawals"),"false");assert.equal(url.searchParams.get("sort_direction"),"ASC");
+  assert.equal(url.searchParams.get("cursor"),calls===1?null:"next");
+  const row=calls===1?{proxy_wallet:A,type:"DEPOSIT",timestamp:(start+1000)/1000,usdc_size:25,transaction_hash:hash}:
+   {proxy_wallet:A,type:"TIP",side:"OUT",timestamp:(start+2000)/1000,size:5,transaction_hash:"0x"+"b".repeat(64)};
+  return {data:{data:[row],pagination:{has_more:calls===1,next_cursor:calls===1?"next":null}},source:"network",observedAt:new Date().toISOString()};
  });
- assert.equal(result.flows[0].amount,25);
- await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:[{type:"REWARD"}],source:"network",observedAt:new Date().toISOString()})),/Unverified/);
+ assert.equal(calls,2);assert.equal(result.flows[0].amount,25);assert.equal(result.flows[1].type,"WITHDRAWAL");
+ await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:{data:[{type:"REWARD"}],pagination:{has_more:false,next_cursor:null}},source:"network",observedAt:new Date().toISOString()})),/Unverified/);
+ await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:{data:[],pagination:{has_more:true,next_cursor:null}},source:"network",observedAt:new Date().toISOString()})),/Incomplete/);
  await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>{throw Error("rate limited")}),/rate limited/);
 });

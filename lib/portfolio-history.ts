@@ -17,7 +17,7 @@ export interface PortfolioHistory {
 export interface CashFlowPerformanceInfo {
   method: "modified-dietz-linked";
   status: "complete" | "partial" | "unavailable";
-  source: "polymarket-activity";
+  source: "polymarket-activity-v2";
   depositsSinceStart: number | null;
   withdrawalsSinceStart: number | null;
   netDepositSinceStart: number | null;

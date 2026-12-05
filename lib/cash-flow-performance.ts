@@ -68,7 +68,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,
   changeSinceStart:all.rate,balanceChangeSinceStart:all.pnl,annualizedSinceStart:all.annual,
-  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity",
+  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",
    depositsSinceStart:all.deposits,withdrawalsSinceStart:all.withdrawals,
    netDepositSinceStart:all.deposits!==null&&all.withdrawals!==null?all.deposits-all.withdrawals:null,
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
@@ -81,7 +81,7 @@ export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],w
   for(const address of addresses){
    const rows=walletSnapshots.filter(s=>s.address.toLowerCase()===address.toLowerCase()&&Number.isFinite(at(s))&&day(s)>=first&&day(s)<=last).sort((a,b)=>at(a)-at(b));
    if(rows.length<2)continue;
-   try{coverages.push(await read(address,at(rows[0]),at(rows.at(-1)!)));}catch{/* unavailable is not zero */}
+   try{coverages.push(await read(address,at(rows[0]),at(rows.at(-1)!)));}catch(error){console.warn("cash_flow_coverage_unavailable",error instanceof Error&&["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(error.message)?error.message:"upstream_unavailable");/* unavailable is not zero */}
   }
  }
  return adjustedHistoryMetrics(snapshots,walletSnapshots,addresses,coverages,now);

@@ -4,36 +4,51 @@ export type CashFlow={address:string;timestamp:number;amount:number;type:"DEPOSI
 export type CashFlowCoverage={address:string;start:number;end:number;flows:CashFlow[]};
 type Reader=(url:URL)=>Promise<PublicRead<unknown>>;
 const WALLET=/^0x[0-9a-f]{40}$/i,HASH=/^0x[0-9a-f]{64}$/i;
-const PAGE=500, MAX_OFFSET=5000;
-/** A complete documented filtered activity window or an error. Never treat
- * malformed/truncated responses, unsupported types or HTTP errors as zero flows. */
+const PAGE=300,MAX_PAGES=24;
+const amount=(value:unknown):number|null=>{
+ if(typeof value!=="number"&&typeof value!=="string"||value==="")return null;
+ const n=Number(value);return Number.isFinite(n)&&n>0?n:null;
+};
+/** Use the current documented v2 cursor feed, not the retired v1 /activity.
+ * TIP is a non-trade user-to-user pUSD transfer; classify IN/OUT as external
+ * capital flows at wallet level. Platform rewards and rebates are not flows. */
 export async function fetchCashFlowCoverage(address:string,start:number,end:number,
  read:Reader=url=>readPublicJson("cash-flow",url,{timeoutMs:6000})):Promise<CashFlowCoverage>{
  address=address.toLowerCase();
  if(!WALLET.test(address)||!Number.isFinite(start)||!Number.isFinite(end)||start<1000||end<start)throw Error("Invalid cash flow window");
- const lower=Math.floor(start/1000),upper=Math.ceil(end/1000),flows:CashFlow[]=[],seen=new Set<string>(),deadline=Date.now()+15000;
- let last=lower;
- for(let offset=0;offset<=MAX_OFFSET;offset+=PAGE){
+ const lower=Math.floor(start/1000),upper=Math.ceil(end/1000),flows:CashFlow[]=[],seen=new Set<string>(),cursors=new Set<string>(),deadline=Date.now()+15000;
+ let last=lower,cursor:string|null=null;
+ for(let page=0;page<MAX_PAGES;page++){
   if(Date.now()>deadline)throw Error("Cash flow deadline");
-  const url=new URL("/activity",config.polymarketDataApiBaseUrl);
-  url.search=new URLSearchParams({user:address,type:"DEPOSIT,WITHDRAWAL",excludeDepositsWithdrawals:"false",
-    start:String(lower),end:String(upper),sortBy:"TIMESTAMP",sortDirection:"ASC",limit:String(PAGE),offset:String(offset)}).toString();
-  const result=await read(url),rows=result.data;
+  const url=new URL("/v2/activity",config.polymarketDataApiBaseUrl);
+  url.search=new URLSearchParams({user:address,type:"DEPOSIT,WITHDRAWAL,TIP",exclude_deposits_withdrawals:"false",
+    start:String(lower),end:String(upper),sort_by:"TIMESTAMP",sort_direction:"ASC",limit:String(PAGE)}).toString();
+  if(cursor)url.searchParams.set("cursor",cursor);
+  const result=await read(url);
   if(result.source!=="network"&&result.source!=="shared")throw Error("Stale cash flow page");
-  if(!Array.isArray(rows)||rows.length>PAGE)throw Error("Invalid cash flow page");
-  for(const row of rows){
-   if(!row||typeof row!=="object"||String(row.proxyWallet??"").toLowerCase()!==address||
-     (row.type!=="DEPOSIT"&&row.type!=="WITHDRAWAL")||!Number.isSafeInteger(row.timestamp)||
-     row.timestamp<lower||row.timestamp>upper||row.timestamp<last||typeof row.usdcSize!=="number"||
-     !Number.isFinite(row.usdcSize)||row.usdcSize<=0||typeof row.transactionHash!=="string"||!HASH.test(row.transactionHash))
+  const envelope=result.data as {data?:unknown;pagination?:{has_more?:unknown;next_cursor?:unknown}}|null;
+  if(!envelope||!Array.isArray(envelope.data)||envelope.data.length>PAGE||
+     !envelope.pagination||typeof envelope.pagination.has_more!=="boolean")
+    throw Error("Invalid cash flow envelope");
+  for(const row of envelope.data){
+   const type=row?.type==="TIP"?(row.side==="IN"?"DEPOSIT":row.side==="OUT"?"WITHDRAWAL":null):row?.type;
+   const n=amount(row?.type==="TIP"?row.size:row?.usdc_size);
+   if(!row||typeof row!=="object"||(row.proxy_wallet!=null&&String(row.proxy_wallet).toLowerCase()!==address)||
+     (type!=="DEPOSIT"&&type!=="WITHDRAWAL")||!Number.isSafeInteger(Number(row.timestamp))||row.timestamp==null||
+     Number(row.timestamp)<lower||Number(row.timestamp)>upper||Number(row.timestamp)<last||n===null||
+     typeof row.transaction_hash!=="string"||!HASH.test(row.transaction_hash))
      throw Error("Unverified cash flow row");
-   last=row.timestamp;
-   const f:CashFlow={address,timestamp:row.timestamp*1000,amount:row.usdcSize,type:row.type,transactionHash:row.transactionHash.toLowerCase()};
+   last=Number(row.timestamp);
+   const f:CashFlow={address,timestamp:last*1000,amount:n,type,transactionHash:row.transaction_hash.toLowerCase()};
    const key=[f.timestamp,f.type,f.transactionHash,f.amount].join(":");
    if(seen.has(key))throw Error("Ambiguous duplicate cash flow");
    seen.add(key);flows.push(f);
   }
-  if(rows.length<PAGE)return {address,start,end,flows};
+  const next=envelope.pagination.next_cursor;
+  if(envelope.pagination.has_more===false&&next===null)return {address,start,end,flows};
+  if(envelope.pagination.has_more!==true||typeof next!=="string"||!next||cursors.has(next)||!envelope.data.length)
+   throw Error("Incomplete cash flow cursor");
+  cursors.add(next);cursor=next;
  }
  throw Error("Cash flow pagination incomplete");
 }

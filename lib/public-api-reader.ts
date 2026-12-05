@@ -20,7 +20,7 @@ function originFor(endpoint:PublicEndpoint){
  return endpoint==="positions"||endpoint==="pnl"||endpoint==="cash-flow"?new URL(config.polymarketDataApiBaseUrl).origin:endpoint==="book"?"https://clob.polymarket.com":"https://gamma-api.polymarket.com";
 }
 function validPath(e:PublicEndpoint,p:string){
- switch(e){case "positions":return p==="/v2/positions";case "pnl":return p==="/v2/user-pnl";case "cash-flow":return p==="/activity";case "reward-event":return /^\/events\/slug\/[a-zA-Z0-9_-]{1,180}$/.test(p);case "market-metadata":return p==="/markets";case "profile":return p==="/public-profile";case "book":return p==="/book";}
+ switch(e){case "positions":return p==="/v2/positions";case "pnl":return p==="/v2/user-pnl";case "cash-flow":return p==="/v2/activity";case "reward-event":return /^\/events\/slug\/[a-zA-Z0-9_-]{1,180}$/.test(p);case "market-metadata":return p==="/markets";case "profile":return p==="/public-profile";case "book":return p==="/book";}
 }
 export function parseRetryAfter(headers:Pick<Headers,"get">|null|undefined,now=Date.now()):number|null{
  const raw=headers?.get("retry-after")?.trim();if(!raw)return null;
