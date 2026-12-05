@@ -4,15 +4,37 @@ import {readCashFlowCoverage,type CashFlowCoverage,type CashFlow} from "./cash-f
 const DAY=86400000, at=(s:PortfolioSnapshot)=>Date.parse(s.recordedAt);
 const day=(s:PortfolioSnapshot)=>shanghaiCalendarDay(new Date(s.recordedAt));
 const signed=(f:CashFlow)=>f.type==="DEPOSIT"?f.amount:-f.amount;
-type Period={rate:number|null;pnl:number|null;annual:number|null;deposits:number|null;withdrawals:number|null;flows:CashFlow[]};
-const missing=():Period=>({rate:null,pnl:null,annual:null,deposits:null,withdrawals:null,flows:[]});
+type Period={rate:number|null;pnl:number|null;annual:number|null;deposits:number|null;withdrawals:number|null;flows:CashFlow[];internal:number|null;reference:{from:string;to:string;elapsedDays:number}|null;nav:NonNullable<NonNullable<PortfolioHistoryMetrics["cashFlow"]>["nav"]>|null};
+const missing=():Period=>({rate:null,pnl:null,annual:null,deposits:null,withdrawals:null,flows:[],internal:null,reference:null,nav:null});
+const flowKey=(f:CashFlow)=>[f.address.toLowerCase(),f.timestamp,f.type,f.transactionHash,f.amount].join(":");
+/** Pair only unambiguous two-leg same-transaction indexed transfers. */
+export function pairInternalTransfers(flows:CashFlow[]):Map<string,CashFlow>{
+ const groups=new Map<string,CashFlow[]>(),pairs=new Map<string,CashFlow>();
+ for(const f of flows){const k=[f.transactionHash,f.timestamp,f.amount].join(":");const group=groups.get(k)??[];group.push(f);groups.set(k,group);}
+ for(const group of groups.values()){
+  if(group.length!==2)continue;
+  const [a,b]=group;if(a.type===b.type||a.address.toLowerCase()===b.address.toLowerCase())continue;
+  pairs.set(flowKey(a),b);pairs.set(flowKey(b),a);
+ }
+ return pairs;
+}
+const windowEnd=(s:PortfolioSnapshot)=>s.captureWindow?Date.parse(s.captureWindow.endedAt):at(s);
+function windowValid(s:PortfolioSnapshot){
+ if(!s.captureWindow)return true; // legacy estimates explicitly labeled
+ const a=Date.parse(s.captureWindow.startedAt),b=windowEnd(s);
+ return Number.isFinite(a)&&Number.isFinite(b)&&a===at(s)&&b>=a&&b-a<=120000;
+}
+function boundaryAmbiguous(s:PortfolioSnapshot,flows:CashFlow[]){
+ const a=Math.floor(at(s)/1000)*1000,b=Math.floor(windowEnd(s)/1000)*1000;
+ return flows.some(f=>f.timestamp>=a&&f.timestamp<=b);
+}
 export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:CashFlowCoverage|undefined){
  const a=at(start),b=at(end);
  if(!c||c.address!==start.address.toLowerCase()||c.address!==end.address.toLowerCase()||
-   !Number.isFinite(a)||!Number.isFinite(b)||b<=a||c.start>a||c.end<b)return null;
+   !Number.isFinite(a)||!Number.isFinite(b)||b<=a||!windowValid(start)||!windowValid(end)||c.start>a||c.end<windowEnd(end))return null;
  // Second-resolution timestamps cannot establish order relative to a
  // subsecond snapshot in the same second. Suppress ambiguous windows.
- if(c.flows.some(f=>f.timestamp===Math.floor(a/1000)*1000||f.timestamp===Math.floor(b/1000)*1000))return null;
+ if(boundaryAmbiguous(start,c.flows)||boundaryAmbiguous(end,c.flows))return null;
  const flows=c.flows.filter(f=>f.timestamp>a&&f.timestamp<b);
  const deposits=flows.reduce((n,f)=>n+(f.type==="DEPOSIT"?f.amount:0),0);
  const withdrawals=flows.reduce((n,f)=>n+(f.type==="WITHDRAWAL"?f.amount:0),0);
@@ -38,37 +60,51 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
  const raw=calculateHistoryMetrics(ordered,now),first=ordered[0],latest=ordered.at(-1);
  const accounts=[...new Set(addresses.map(a=>a.toLowerCase()))],byDay=new Map<string,PortfolioSnapshot>();
  for(const row of walletSnapshots){if(!Number.isFinite(at(row)))continue;const k=row.address.toLowerCase()+":"+day(row),old=byDay.get(k);if(!old||at(row)>at(old))byDay.set(k,row);}
- const coverageMap=new Map(coverages.map(c=>[c.address,c]));
+ const coverageFor=(address:string,a:PortfolioSnapshot,b:PortfolioSnapshot)=>coverages.find(c=>c.address===address&&c.start<=at(a)&&c.end>=windowEnd(b));
+ const uniqueFlows=[...new Map(coverages.flatMap(c=>c.flows).filter(f=>accounts.includes(f.address.toLowerCase())).map(f=>[flowKey(f),f])).values()];
+ const pairs=pairInternalTransfers(uniqueFlows);
  const period=(start:PortfolioSnapshot|undefined,end:PortfolioSnapshot|undefined):Period=>{
   if(!start||!end||!accounts.length||at(end)<=at(start))return missing();
   const rows=ordered.filter(s=>at(s)>=at(start)&&at(s)<=at(end));
-  let pnl=0,deposits=0,withdrawals=0,factor=1,rateKnown=true;
+  let pnl=0,deposits=0,withdrawals=0,factor=1,rateKnown=true,internal=0,peak=100,maxDrawdown=0;
+  const points=[{recordedAt:start.recordedAt,index:100,drawdown:0}];
   const flows:CashFlow[]=[];
   for(let i=1;i<rows.length;i++){
    let stepPnl=0,capital=0;
+   const stepFlows:CashFlow[]=[];
    for(const address of accounts){
     const a=byDay.get(address+":"+day(rows[i-1])),b=byDay.get(address+":"+day(rows[i]));
     if(!a||!b)return missing();
-    const s=dietzSegment(a,b,coverageMap.get(address));if(!s)return missing();
-    stepPnl+=s.pnl;capital+=s.capital;deposits+=s.deposits;withdrawals+=s.withdrawals;flows.push(...s.flows);
+    const s=dietzSegment(a,b,coverageFor(address,a,b));if(!s)return missing();
+    stepPnl+=s.pnl;capital+=s.capital;deposits+=s.deposits;withdrawals+=s.withdrawals;flows.push(...s.flows);stepFlows.push(...s.flows);
    }
+   const stepKeys=new Set(stepFlows.map(flowKey));
+   for(const f of stepFlows){const other=pairs.get(flowKey(f));if(other&&!stepKeys.has(flowKey(other)))return missing();
+    if(other&&f.type==="DEPOSIT"){internal+=f.amount;deposits-=f.amount;withdrawals-=f.amount;}}
    pnl+=stepPnl;
    const f=1+stepPnl/capital;
    if(!Number.isFinite(capital)||capital<=0||!Number.isFinite(f)||f<0)rateKnown=false;else factor*=f;
+   if(rateKnown&&Number.isFinite(factor)){
+    const index=100*factor;peak=Math.max(peak,index);
+    const drawdown=peak>0?index/peak-1:0;maxDrawdown=Math.min(maxDrawdown,drawdown);
+    points.push({recordedAt:rows[i].recordedAt,index,drawdown});
+   }
   }
   if(![pnl,deposits,withdrawals].every(Number.isFinite))return missing();
   const rate=rateKnown&&Number.isFinite(factor)?factor-1:null,elapsed=(at(end)-at(start))/DAY;
   const annual=rate!==null&&elapsed>0?Math.pow(1+rate,365/elapsed)-1:null;
-  return {rate,pnl,annual:annual!==null&&Number.isFinite(annual)?annual:null,deposits,withdrawals,flows};
+  return {rate,pnl,annual:annual!==null&&Number.isFinite(annual)?annual:null,deposits,withdrawals,flows,internal,reference:{from:start.recordedAt,to:end.recordedAt,elapsedDays:elapsed},nav:rate!==null&&points.length===rows.length?{points,maxDrawdown}:null};
  };
- const lookback=(n:number)=>latest?[...ordered].reverse().find(s=>at(s)<=at(latest)-n*DAY):undefined;
+ const lookback=(n:number)=>latest?ordered.find(s=>day(s)===shanghaiCalendarDay(new Date(at(latest)-n*DAY))):undefined;
  const one=period(ordered.find(s=>s.recordedAt===raw.yesterdayRecordedAt),latest&&day(latest)===shanghaiCalendarDay(now)?latest:undefined);
  const seven=period(lookback(7),latest),thirty=period(lookback(30),latest),all=period(first,latest);
  const status=all.pnl!==null?"complete":one.pnl!==null||seven.pnl!==null||thirty.pnl!==null?"partial":"unavailable";
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,
   changeSinceStart:all.rate,balanceChangeSinceStart:all.pnl,annualizedSinceStart:all.annual,
-  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",
+  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",verification:"indexed-only",
+   legacySnapshotCount:walletSnapshots.filter(s=>accounts.includes(s.address.toLowerCase())&&!s.captureWindow).length,
+   matchedInternalTransfers:all.internal,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},nav:all.nav,
    depositsSinceStart:all.deposits,withdrawalsSinceStart:all.withdrawals,
    netDepositSinceStart:all.deposits!==null&&all.withdrawals!==null?all.deposits-all.withdrawals:null,
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
@@ -81,7 +117,7 @@ export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],w
   for(const address of addresses){
    const rows=walletSnapshots.filter(s=>s.address.toLowerCase()===address.toLowerCase()&&Number.isFinite(at(s))&&day(s)>=first&&day(s)<=last).sort((a,b)=>at(a)-at(b));
    if(rows.length<2)continue;
-   try{coverages.push(await read(address,at(rows[0]),at(rows.at(-1)!)));}catch(error){console.warn("cash_flow_coverage_unavailable",error instanceof Error&&["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(error.message)?error.message:"upstream_unavailable");/* unavailable is not zero */}
+   try{coverages.push(await read(address,at(rows[0]),windowEnd(rows.at(-1)!)));}catch(error){console.warn("cash_flow_coverage_unavailable",error instanceof Error&&["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(error.message)?error.message:"upstream_unavailable");/* unavailable is not zero */}
   }
  }
  return adjustedHistoryMetrics(snapshots,walletSnapshots,addresses,coverages,now);
