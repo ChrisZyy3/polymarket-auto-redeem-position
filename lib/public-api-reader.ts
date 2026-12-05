@@ -3,7 +3,7 @@ import {emitReliabilityEvent,safelyLog,type ReliabilitySink} from "./api-reliabi
 /** Public server-side GET only. Never use for signing, orders, approvals,
  * cancellation, identity/session credentials or RPC writes. Limits are process-local. */
 export const PUBLIC_API_USER_AGENT="PolyYield/2.9 (public market data)";
-export const PUBLIC_ENDPOINTS=["positions","pnl","reward-event","market-metadata","profile","book"] as const;
+export const PUBLIC_ENDPOINTS=["positions","pnl","cash-flow","reward-event","market-metadata","profile","book"] as const;
 export type PublicEndpoint=typeof PUBLIC_ENDPOINTS[number];
 export type ReadSource="network"|"shared"|"cache";
 export type ReadErrorKind="http"|"rate_limit"|"cooldown"|"timeout"|"network"|"invalid-response"|"busy";
@@ -17,10 +17,10 @@ const TTL=30000,LIMIT=96,MAX_BYTES=512000,CONCURRENCY=3,QUEUE=24;
 const RETRYABLE=new Set([502,503,504]);
 const SAFE_CODES=new Set(["ECONNRESET","ETIMEDOUT","ENOTFOUND","EAI_AGAIN","ECONNREFUSED","UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET","UND_ERR_HEADERS_TIMEOUT"]);
 function originFor(endpoint:PublicEndpoint){
- return endpoint==="positions"||endpoint==="pnl"?new URL(config.polymarketDataApiBaseUrl).origin:endpoint==="book"?"https://clob.polymarket.com":"https://gamma-api.polymarket.com";
+ return endpoint==="positions"||endpoint==="pnl"||endpoint==="cash-flow"?new URL(config.polymarketDataApiBaseUrl).origin:endpoint==="book"?"https://clob.polymarket.com":"https://gamma-api.polymarket.com";
 }
 function validPath(e:PublicEndpoint,p:string){
- switch(e){case "positions":return p==="/v2/positions";case "pnl":return p==="/v2/user-pnl";case "reward-event":return /^\/events\/slug\/[a-zA-Z0-9_-]{1,180}$/.test(p);case "market-metadata":return p==="/markets";case "profile":return p==="/public-profile";case "book":return p==="/book";}
+ switch(e){case "positions":return p==="/v2/positions";case "pnl":return p==="/v2/user-pnl";case "cash-flow":return p==="/v2/activity";case "reward-event":return /^\/events\/slug\/[a-zA-Z0-9_-]{1,180}$/.test(p);case "market-metadata":return p==="/markets";case "profile":return p==="/public-profile";case "book":return p==="/book";}
 }
 export function parseRetryAfter(headers:Pick<Headers,"get">|null|undefined,now=Date.now()):number|null{
  const raw=headers?.get("retry-after")?.trim();if(!raw)return null;

@@ -14,7 +14,17 @@ export interface PortfolioHistory {
   snapshots: PortfolioSnapshot[];
 }
 
+export interface CashFlowPerformanceInfo {
+  method: "modified-dietz-linked";
+  status: "complete" | "partial" | "unavailable";
+  source: "polymarket-activity-v2";
+  depositsSinceStart: number | null;
+  withdrawalsSinceStart: number | null;
+  netDepositSinceStart: number | null;
+  moneyWeightedAnnualizedSinceStart: number | null;
+}
 export interface PortfolioHistoryMetrics {
+  cashFlow?: CashFlowPerformanceInfo;
   firstRecordedAt: string | null;
   latestRecordedAt: string | null;
   yesterdayRecordedAt: string | null;

@@ -43,7 +43,7 @@ import { CardToggle } from "@/app/components/card-toggle";
 import { CollapsibleCard, useCardExpanded } from "@/app/components/collapsible-card";
 import { PortfolioHistoryChart } from "@/app/components/portfolio-history-chart";
 import { calculateDailyPriceChange, type DailyPositionPoint } from "@/lib/position-change";
-import type { PortfolioHistoryMetrics, PortfolioSnapshot } from "@/lib/portfolio-history";
+import type { PortfolioHistoryMetrics, PortfolioSnapshot, CashFlowPerformanceInfo } from "@/lib/portfolio-history";
 import { shanghaiCalendarDay } from "@/lib/position-change";
 import { formatMarketPercentForTick } from "@/lib/price-format";
 import { buildTargetAprPlan, type PositionQuote } from "@/lib/position-quote";
@@ -981,11 +981,11 @@ export default function Home() {
   const historyReference = historyLatest
     ? formatShanghaiReference(historyLatest, language) : null;
   const historyHint = isEnglish
-    ? "Recorded total asset changes, not realized P/L; deposits and withdrawals can affect them. All timestamps are Beijing time."
-    : "基于已记录的资产总值变化，并非已实现收益；充值和提现也会影响结果。时间均为北京时间。";
+    ? "Investment P/L excludes reported deposits and withdrawals. Returns use linked Modified Dietz; unrealized P/L and rewards remain included. All timestamps are Beijing time."
+    : "投资盈亏扣除官方记录入金、加回出金，包含未实现盈亏及奖励；收益率采用链式 Modified Dietz 估算。时间均为北京时间。";
   const dailyHistoryHint = isEnglish
-    ? "Today's recorded total assets versus yesterday's recorded total assets. Both Beijing calendar days must have a snapshot. Not a rolling 24-hour return."
-    : "按北京时间比较今日与昨日的总资产快照；任一天缺失均不计算，并非滚动24小时收益。";
+    ? "Today's versus yesterday's recorded assets, adjusted for cash flows between actual snapshot times. Not a rolling 24-hour return."
+    : "按北京时间实际快照间隔调整入出金；任一天缺失均不计算，并非滚动24小时收益。";
   const fetchedAtLabel = loading
     ? (isEnglish ? "Loading portfolio…" : "正在读取持仓数据…")
     : data ? `${isEnglish ? "Read started" : "持仓读取始于"} ${formatDateTime(data.fetchedAt, language)}` : emptyMetricValue;
@@ -1242,7 +1242,7 @@ export default function Home() {
       {data?.freshness&&data.freshness.rewardKnownMarkets<data.freshness.rewardTotalMarkets&&<p role="status" className="ui-balance-notice"><AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0"/>{isEnglish?"Some reward eligibility is unknown. Combined APR excludes unverified rewards.":"部分奖励资格未核实，综合 APR 暂不包含未知奖励。"}</p>}
       {data && data.summary.totalValue===null && <p role="status" className="ui-balance-notice">{isEnglish?"One or more position valuations are missing. Total assets and exposure ratios are unavailable.":"部分仓位估值缺失，持仓市值、资产总额和集中度暂不可用。"}</p>}
       <section className="ui-history-grid" aria-label={isEnglish?"Portfolio performance":"资产历史表现"}>
-        <CollapsibleCard cardId="portfolio.performance" title={isEnglish?"Performance":"收益表现"} language={language} summary={(isEnglish?"Yesterday ":"较昨日 ")+formatHistoryChange(portfolioHistory?.metrics.change1d,portfolioHistory?.metrics.balanceChange1d,isEnglish).split("\n")[0]} className="ui-card-performance">
+        <CollapsibleCard cardId="portfolio.performance" title={isEnglish?"Investment performance":"投资收益表现"} language={language} summary={(isEnglish?"Yesterday ":"较昨日 ")+formatHistoryChange(portfolioHistory?.metrics.change1d,portfolioHistory?.metrics.balanceChange1d,isEnglish).split("\n")[0]} className="ui-card-performance">
         <div className="ui-history-metrics" role="group" aria-labelledby="performance-summary-title">
           <h2 id="performance-summary-title" className="sr-only">{isEnglish?"Performance":"收益表现"}</h2>
         <HistoryMetric
@@ -1290,6 +1290,7 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
+        {portfolioHistory?.metrics.cashFlow && <CashFlowNote info={portfolioHistory.metrics.cashFlow} isEnglish={isEnglish}/>}
         </CollapsibleCard>
         {data && !loading && !portfolioHistory && (
           <p role="status" className="ui-balance-notice">
@@ -1833,3 +1834,13 @@ function HistoryMetric({
 
 // Summary Card sub-component for metrics overview
 // 看板统计卡片子组件
+
+function CashFlowNote({info,isEnglish}:{info:CashFlowPerformanceInfo;isEnglish:boolean}){
+ const amount=(n:number|null)=>n===null?"—":"$"+formatNumber(n);
+ return <div className="ui-risk-note">
+  {info.status!=="complete"&&<p role="status">{isEnglish?"Cash-flow history incomplete; unverified returns are hidden.":"资金流水不完整；未核实收益已隐藏。"}</p>}
+  <p>{isEnglish?"Since first snapshot":"自首个快照"} · {isEnglish?"Deposits":"入金"} {amount(info.depositsSinceStart)} · {isEnglish?"Withdrawals":"出金"} {amount(info.withdrawalsSinceStart)} · {isEnglish?"Net deposits":"净入金"} {amount(info.netDepositSinceStart)}</p>
+  {info.moneyWeightedAnnualizedSinceStart!==null&&<p>{isEnglish?"Money-weighted annualized (XIRR)":"资金加权年化（XIRR）"}: {formatAnnualizedPercent(info.moneyWeightedAnnualizedSinceStart,isEnglish)}</p>}
+  <p>{isEnglish?"Source: Polymarket reported cash flows; linked Modified Dietz estimates, not exact TWR.":"来源：Polymarket 官方活动流水；链式 Modified Dietz 为估算，非精确 TWR。"}</p>
+ </div>;
+}

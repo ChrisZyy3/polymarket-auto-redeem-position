@@ -148,8 +148,8 @@ export function PortfolioHistoryChart({
           {isExpanded && (
             <p className="mt-1 text-xs text-slate-500">
               {isEnglish
-                ? "Daily snapshots include position value and available balance."
-                : "每日快照由定时任务写入 Git 仓库，包含全部持仓市值与链上可用余额。"}
+                ? "Raw asset balance includes deposits and withdrawals; this is not an investment-return chart."
+                : "总资产包含持仓市值和可用余额，也包含充值提现；此曲线不是投资收益曲线。"}
             </p>
           )}
         </div>

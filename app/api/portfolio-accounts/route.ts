@@ -4,7 +4,9 @@ import {resolveHistorySource} from "@/lib/history-source";
 import {readPortfolioHistoryFromRawUrl} from "@/lib/github-history-store";
 import {readPortfolioHistory} from "@/lib/portfolio-history-file";
 import {aggregateCompleteHistory} from "@/lib/aggregate-history";
-import {calculateHistoryMetrics} from "@/lib/portfolio-history";
+import {appendSnapshot,type PortfolioHistory} from "@/lib/portfolio-history";
+import {readPortfolioHistoryFromCloudflare} from "@/lib/cloudflare-history-store";
+import {loadAdjustedHistoryMetrics} from "@/lib/cash-flow-performance";
 export const dynamic="force-dynamic";
 export async function GET(){
  const headers={"Cache-Control":"no-store, max-age=0"};
@@ -12,9 +14,13 @@ export async function GET(){
   const addresses=trackedPortfolioAccounts();
   try{
    const source=resolveHistorySource();
-   const history=source.kind==="github"?await readPortfolioHistoryFromRawUrl(source):await readPortfolioHistory();
+   const [backup,primary]=await Promise.allSettled([source.kind==="github"?readPortfolioHistoryFromRawUrl(source):readPortfolioHistory(),readPortfolioHistoryFromCloudflare()]);
+   if(backup.status==="rejected"&&primary.status==="rejected")throw backup.reason;
+   let history:PortfolioHistory=backup.status==="fulfilled"?backup.value:{version:1,snapshots:[]};
+   if(primary.status==="fulfilled")for(const row of primary.value.snapshots)history=appendSnapshot(history,row);
    const snapshots=aggregateCompleteHistory(history.snapshots,addresses);
-   return NextResponse.json({addresses,history:{snapshots,metrics:calculateHistoryMetrics(snapshots)}},{headers});
+   const metrics=await loadAdjustedHistoryMetrics(snapshots,history.snapshots,addresses);
+   return NextResponse.json({addresses,history:{snapshots,metrics}},{headers});
   }catch{
    return NextResponse.json({addresses,history:null},{headers});
   }
