@@ -25,6 +25,10 @@ assert.equal(capture.portfolio.totalBalance,1255.56);
 assert.equal(capture.portfolio.positionCount,3);
 assert.equal(capture.walletPositions.positions.length,2);
 assert.equal(validateDailyHistoryCapture(capture),true);
+const timed=buildDailyHistoryCapture("2026-11-30",wallets[0],checkedAt,snapshot,"100.00 pUSD",now);
+assert.equal(timed.portfolio.captureWindow.endedAt,new Date(now).toISOString());
+assert.equal(validateDailyHistoryCapture(timed),true);
+assert.equal(validateDailyHistoryCapture({...timed,portfolio:{...timed.portfolio,captureWindow:{startedAt:timed.portfolio.recordedAt,endedAt:"2026-11-29T00:00:00Z"}}}),false);
 assert.equal(validateDailyHistoryCapture({...capture,day:"2026-11-29"}),false);
 assert.equal(validateDailyHistoryCapture({...capture,portfolio:{...capture.portfolio,totalBalance:0}}),false);
 assert.throws(()=>buildDailyHistoryCapture("2026-11-30",wallets[0],checkedAt,snapshot,null));
@@ -73,15 +77,15 @@ const balanceReader=async(_fetcher,_wallet)=>{
   balanceCalls++;
   return rpcUnavailable?null:"100.00 pUSD";
 };
-const before=await runDailyHistorySnapshot(env,fetch,Date.parse("2026-11-29T23:55:00Z"),now,{balanceReader});
+const before=await runDailyHistorySnapshot(env,fetch,Date.parse("2026-11-29T23:55:00Z"),now,{balanceReader,clock:()=>now});
 assert.equal(before.skipped,"outside_window");
 assert.equal(records.size,0);
-const result=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader});
+const result=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader,clock:()=>now});
 assert.equal(result.stored,3);
 assert.equal(result.complete,true);
 assert.equal(records.size,3);
 assert.equal(balanceCalls,3);
-const duplicate=await runDailyHistorySnapshot(env,fetch,now+300000,now+300000,{balanceReader});
+const duplicate=await runDailyHistorySnapshot(env,fetch,now+300000,now+300000,{balanceReader,clock:()=>now});
 assert.equal(duplicate.stored,0);
 assert.equal(balanceCalls,3,"completed Beijing-day snapshots are immutable and never re-read");
 const partialRecords=new Map();
@@ -98,7 +102,7 @@ const partialEnv={...env,MONITOR:{...env.MONITOR,get:id=>({
     return Response.json(snapshots.get(id)??{ok:false});
   }
 })}};
-const partial=await runDailyHistorySnapshot(partialEnv,fetch,now,now,{balanceReader});
+const partial=await runDailyHistorySnapshot(partialEnv,fetch,now,now,{balanceReader,clock:()=>now});
 assert.equal(partial.stored,2);
 assert.equal(partial.complete,false);
 console.log("Passed Cloudflare daily history capture, idempotency, same-day validation and no-extra-positions-read tests");

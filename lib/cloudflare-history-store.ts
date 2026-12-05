@@ -19,6 +19,13 @@ async function readJson(url: string, fetcher: Fetcher): Promise<unknown> {
   return response.json();
 }
 
+function validCaptureWindow(value:unknown,recordedAt:string):boolean{
+ if(!value||typeof value!=="object")return false;
+ const v=value as {startedAt?:unknown;endedAt?:unknown};
+ return typeof v.startedAt==="string"&&typeof v.endedAt==="string"&&
+  Date.parse(v.startedAt)===Date.parse(recordedAt)&&Number.isFinite(Date.parse(v.endedAt))&&Date.parse(v.endedAt)>=Date.parse(v.startedAt);
+}
+
 function validPortfolioSnapshot(value: unknown): value is PortfolioSnapshot {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
@@ -26,7 +33,8 @@ function validPortfolioSnapshot(value: unknown): value is PortfolioSnapshot {
     typeof row.recordedAt === "string" && Number.isFinite(Date.parse(row.recordedAt)) &&
     ["totalBalance", "positionsValue", "availableBalance"].every(key =>
       typeof row[key] === "number" && Number.isFinite(row[key]) && Number(row[key]) >= 0) &&
-    Number.isInteger(row.positionCount) && Number(row.positionCount) >= 0;
+    Number.isInteger(row.positionCount) && Number(row.positionCount) >= 0 &&
+    (!Object.hasOwn(row,"captureWindow")||validCaptureWindow(row.captureWindow,row.recordedAt));
 }
 
 export async function readPortfolioHistoryFromCloudflare(
