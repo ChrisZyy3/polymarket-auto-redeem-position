@@ -104,7 +104,8 @@ export default function AllAccountsPage(){
    <div className="ui-history-metrics">
     {[[en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart],[en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d],[en?"7 days":"7日变化",metrics?.balanceChange7d,metrics?.change7d],[en?"30 days":"30日变化",metrics?.balanceChange30d,metrics?.change30d]].map(([label,amount,rate])=><div className="ui-history-metric" key={String(label)}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount as number|null|undefined,rate as number|null|undefined)}</p></div>)}
    </div>
-   <p className="ui-risk-note">{en?"Only days with all accounts recorded are included. Asset changes include cash flows.":"仅汇总所有钱包均有记录的北京自然日；资产变化包含充值提现。"} {metrics?.latestRecordedAt?new Date(metrics.latestRecordedAt).toLocaleString("en-GB",{timeZone:"Asia/Shanghai"}):"—"}</p>
+   <p className="ui-risk-note">{en?"Only common snapshot days; investment P/L excludes reported cash flows. Linked Modified Dietz uses actual per-wallet times; asynchronous valuations are approximate.":"仅汇总共同快照日；投资盈亏扣除官方入出金，按各钱包实际快照时间估算链式 Modified Dietz；错峰估值为近似。"} {metrics?.latestRecordedAt?new Date(metrics.latestRecordedAt).toLocaleString("en-GB",{timeZone:"Asia/Shanghai"}):"—"}</p>
+   {metrics?.cashFlow&&<p className="ui-risk-note" role="status">{metrics.cashFlow.status==="complete"?(en?"Net deposits since first common day: ":"共同记录以来净入金：")+formatUsd(metrics.cashFlow.netDepositSinceStart):(en?"Cash-flow history incomplete; unverified returns hidden.":"资金流水不完整；未核实收益已隐藏。")}</p>}
    </CollapsibleCard>
    <PortfolioHistoryChart snapshots={registry?.history?.snapshots??[]} language={language} cardId="accounts.history-chart"/>
   </section>
