@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {initializeLedgerSql,validIndexedCoverage,mergeIndexedCoverage,reconcileIndexedCoverage,syncIndexedLedger,ledgerDoRoute,ledgerAuthorized,ledgerSyncWindow,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
+const A="0x"+"1".repeat(40),B="0x"+"2".repeat(40),token="a".repeat(64),DAY=86400000;
+const first=Date.parse("2026-12-01T00:00:00Z"),end=first+4*DAY+20*60000;
+const tx=(t,amount,type="DEPOSIT",hash="b")=>({address:A,timestamp:t,amount,type,transactionHash:"0x"+hash.repeat(64)});
+const coverage=(start,end,flows)=>({address:A,start,end,flows});
+const db=new DatabaseSync(":memory:");
+const sql={exec(query,...args){
+ const stmt=db.prepare(query);
+ if(/^SELECT/i.test(query))return {toArray:()=>stmt.all(...args)};
+ stmt.run(...args);return {toArray:()=>[]};
+}};
+initializeLedgerSql(sql);
+const original=coverage(first,end,[tx(first+DAY/2,10),tx(first+2*DAY,20)]);
+const updated=coverage(first+DAY,end+DAY,[tx(first+3*DAY,25)]);
+assert.deepEqual(mergeIndexedCoverage(original,updated,A).flows,[original.flows[0],updated.flows[0]]);
+assert.throws(()=>mergeIndexedCoverage(original,coverage(end+DAY,end+2*DAY,[]),A),/Non-contiguous/);
+assert.equal(validIndexedCoverage(coverage(first,end,[tx(first+DAY,1),tx(first+DAY,1)]),A),false);
+assert.deepEqual(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:30}]),{status:"matched",from:first,to:first+4*DAY,difference:0});
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:29}]).status,"mismatch");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:null},{timestamp:first+4*DAY,net:30}]).status,"unavailable");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+2*DAY,net:10}]).status,"unavailable");
+const env={POSITION_READER_TOKEN:token};
+let calls=0;
+const read=async(url,init)=>{
+ calls++;assert.match(url,/api\/internal\/monitor-cash-flow$/);assert.equal(init.redirect,"manual");assert.equal(init.headers.authorization,"Bearer "+token);
+ const body=JSON.parse(init.body);assert.equal(body.user,A);assert.equal(body.start,null);assert.equal(body.end,end);
+ return Response.json({version:1,coverage:original,observedAt:end,native:[{timestamp:first,net:0},{timestamp:first+4*DAY,net:30}]},{headers:{"x-cash-flow-reader":"vercel-v1"}});
+};
+assert.equal((await syncIndexedLedger(sql,env,A,end,read,()=>end)).ok,true);
+assert.equal((await syncIndexedLedger(sql,env,A,end+300000,read,()=>end+300000)).skipped,true);assert.equal(calls,1);
+const next=end+DAY;
+const limited=await syncIndexedLedger(sql,env,A,next,async()=>new Response(null,{status:429,headers:{"retry-after":"3600"}}),()=>next);
+assert.equal(limited.status,429);
+const stored=await ledgerDoRoute(sql,"/cash-flow-ledger",A,env,next);
+const old=await stored.json();assert.deepEqual(old.coverage,original);assert.equal(old.blockedUntil,next+3600000);
+assert.equal((await syncIndexedLedger(sql,env,A,next+300000,()=>{throw Error("must not fetch")},()=>next+300000)).skipped,true);
+const resume=next+3600000;
+const ok=await syncIndexedLedger(sql,env,A,resume,async(_url,init)=>{
+ const body=JSON.parse(init.body);assert.equal(body.start,end-3*DAY);assert.equal(body.end,resume);
+ return Response.json({version:1,coverage:coverage(body.start,resume,[tx(first+3*DAY,25)]),observedAt:resume,native:[]},{headers:{"x-cash-flow-reader":"vercel-v1"}});
+},()=>resume);
+assert.equal(ok.ok,true);
+assert.deepEqual((await (await ledgerDoRoute(sql,"/cash-flow-ledger",A,env,resume)).json()).coverage.flows,[original.flows[0],tx(first+3*DAY,25)]);
+assert.equal(ledgerAuthorized(new Request("https://x",{headers:{authorization:"Bearer "+token}}),env),true);
+assert.equal(ledgerAuthorized(new Request("https://x",{headers:{authorization:"Bearer "+"c".repeat(64)}}),env),false);
+assert.equal(ledgerSyncWindow(end),true);assert.equal(ledgerSyncWindow(end-60000),false);
+let syncs=0;
+const mock={...env,MONITOR:{idFromName:x=>x,get:id=>({fetch:async url=>{
+ if(url.includes("status"))return Response.json({attempts:0,next_attempt_at:0,shared_blocked_until:id.endsWith(B)?end+DAY:0});
+ syncs++;return Response.json({ok:true});
+}})}};
+assert.equal((await runDailyIndexedLedgerSync(mock,[A,B],true,end)).skipped,"shared_retry_after");assert.equal(syncs,0);
+db.close();console.log("Passed indexed ledger SQLite persistence, incremental overlap, native comparison, authorization and cooldown tests");

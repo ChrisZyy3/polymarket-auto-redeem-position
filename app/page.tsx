@@ -1842,6 +1842,8 @@ function CashFlowNote({info,isEnglish}:{info:CashFlowPerformanceInfo;isEnglish:b
   <p>{isEnglish?"Since first snapshot":"自首个快照"} · {isEnglish?"Deposits":"入金"} {amount(info.depositsSinceStart)} · {isEnglish?"Withdrawals":"出金"} {amount(info.withdrawalsSinceStart)} · {isEnglish?"Net deposits":"净入金"} {amount(info.netDepositSinceStart)}</p>
   {info.moneyWeightedAnnualizedSinceStart!==null&&<p>{isEnglish?"Money-weighted annualized (XIRR)":"资金加权年化（XIRR）"}: {formatAnnualizedPercent(info.moneyWeightedAnnualizedSinceStart,isEnglish)}</p>}
   <p>{isEnglish?"Indexed activity only; not independently reconciled. Legacy snapshot timing may be unknown. Linked Modified Dietz is an estimate, not exact TWR.":"仅依据官方索引流水，尚未独立对账；旧快照的采集窗口可能未知。链式 Modified Dietz 为估算，非精确 TWR。"}</p>
+  {info.ledger&&<p>{isEnglish?"Durable ledger":"持久化账本"} {info.ledger.wallets}/{info.ledger.requested} · {isEnglish?"Official cross-check matched / mismatch / unavailable":"官方交叉核对：匹配 / 差异 / 不可用"} {info.ledger.matched}/{info.ledger.mismatch}/{info.ledger.unavailable}</p>}
+  {info.ledger&&info.ledger.mismatch>0&&<p role="status">{isEnglish?"Official sources disagree; affected return periods are withheld.":"官方两源资金流存在差异，相关收益区间暂不展示。"}</p>}
   {info.legacySnapshotCount!==undefined&&<p>{isEnglish?"Legacy snapshots without collection window: ":"缺少采集窗口的历史快照："}{info.legacySnapshotCount}</p>}
   {info.periods&&<p>{(["d7","d30"] as const).map(k=>info.periods?.[k]?k.slice(1)+"D: "+info.periods[k]!.elapsedDays.toFixed(2)+(isEnglish?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
   {info.nav&&<p>{isEnglish?"Estimated net value (base 100)":"估算净值（基准100）"} {info.nav.points.at(-1)?.index.toFixed(3)} · {isEnglish?"Max observed drawdown":"最大观测回撤"} {(100*info.nav.maxDrawdown).toFixed(2)}%</p>}

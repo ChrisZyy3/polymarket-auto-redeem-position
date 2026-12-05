@@ -111,10 +111,11 @@ export async function syncIndexedLedger(sql,env,address,now,fetcher=fetch,clock=
 export function ledgerDoRoute(sql,path,address,env,now,fetcher=fetch,clock=Date.now){
  if(path==="/cash-flow-status")return Response.json(meta(sql),{headers:HEADERS});
  if(path==="/cash-flow-ledger"){
-  const value=stored(sql);
+  const value=stored(sql),state=meta(sql),blockedUntil=Number(state.shared_blocked_until??0);
+  if(!value&&blockedUntil>now)return Response.json({error:"Ledger cooldown"},{status:429,headers:{...HEADERS,"retry-after":String(Math.ceil((blockedUntil-now)/1000))}});
   if(!value)return Response.json({error:"Ledger not initialized"},{status:404,headers:HEADERS});
   if(!validIndexedCoverage(value.coverage,address))return Response.json({error:"Invalid stored coverage"},{status:503,headers:HEADERS});
-  return Response.json(value,{headers:HEADERS});
+  return Response.json({...value,blockedUntil},{headers:HEADERS});
  }
  if(path==="/cash-flow-sync")return syncIndexedLedger(sql,env,address,now,fetcher,clock).then(x=>Response.json(x,{headers:HEADERS}));
  return Response.json({error:"Unknown ledger route"},{status:404,headers:HEADERS});

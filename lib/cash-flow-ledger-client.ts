@@ -3,7 +3,7 @@ const ROOT="https://polymarket-wallet-monitor.chriszyy3.workers.dev/internal/cas
 const WALLET=/^0x[0-9a-f]{40}$/,TOKEN=/^[0-9a-f]{64}$/,HASH=/^0x[0-9a-f]{64}$/;
 const TTL=36*3600000;
 type Config={token?:string;wallets?:string};
-type Ledger={version:1;coverage:CashFlowCoverage;observedAt:number;reconciliation:CashFlowReconciliation};
+type Ledger={version:1;coverage:CashFlowCoverage;observedAt:number;reconciliation:CashFlowReconciliation;blockedUntil?:number};
 type LiveReader=typeof readCashFlowCoverage;
 const epoch=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=Date.UTC(2020,0,1)&&n%1000===0;
 export function parseIndexedLedger(value:unknown,address:string,now:number):Ledger{
@@ -21,7 +21,8 @@ export function parseIndexedLedger(value:unknown,address:string,now:number):Ledg
  if(r.status!=="unavailable"&&(!epoch(r.from)||!epoch(r.to)||r.from<c.start||r.to>c.end||r.from>=r.to||
    r.from%86400000!==0||r.to%86400000!==0||!Number.isFinite(r.difference)||
    (r.status==="matched")!==(Math.abs(r.difference)<=0.01)))throw Error("Invalid reconciliation interval");
- return {version:1,coverage:c,observedAt:v.observedAt,reconciliation:r};
+ if(v.blockedUntil!==undefined&&(!Number.isSafeInteger(v.blockedUntil)||v.blockedUntil<0))throw Error("Invalid ledger cooldown");
+ return {version:1,coverage:c,observedAt:v.observedAt,reconciliation:r,blockedUntil:v.blockedUntil};
 }
 /** Read-only secret-scoped ledger. Missing/stale data falls back to the bounded
  * live reader without claiming durable or reconciled coverage. Never send a
@@ -30,16 +31,18 @@ export function createLedgerCashFlowReader(config:Config,fetcher:typeof fetch=fe
  const wallets=new Set((config.wallets??"").split(",").map(x=>x.trim().toLowerCase()).filter(x=>WALLET.test(x))),token=config.token??"";
  return async(address,start,end,maxTimeMs=6000)=>{
   address=address.toLowerCase();const deadline=clock()+maxTimeMs;
-  let ledger:Ledger|null=null;
+  let ledger:Ledger|null=null,blocked=false;
   if(TOKEN.test(token)&&wallets.has(address)){
    try{
     const response=await fetcher(ROOT+"?address="+address,{method:"GET",headers:{authorization:"Bearer "+token},cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(Math.max(1,Math.min(2000,maxTimeMs)))});
+    if(response.status===429)blocked=true;
     if(response.ok)ledger=parseIndexedLedger(await response.json(),address,clock());
    }catch{/* unavailable; no credential redirect */}
   }
   if(ledger&&ledger.coverage.start<=start&&ledger.coverage.end>=end&&clock()-ledger.observedAt<=TTL){
    return {...ledger.coverage,storage:"durable",observedAt:ledger.observedAt,reconciliation:ledger.reconciliation};
   }
+  if(blocked||(ledger?.blockedUntil??0)>clock())throw Error("Cash flow ledger provider cooldown");
   const remaining=deadline-clock();if(remaining<=0)throw Error("Cash flow deadline");
   const result=await live(address,start,end,remaining);
   // A known unresolved mismatch must not disappear simply because the ledger
