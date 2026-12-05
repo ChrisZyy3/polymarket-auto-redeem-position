@@ -18,9 +18,10 @@ export function pairInternalTransfers(flows:CashFlow[]):Map<string,CashFlow>{
  }
  return pairs;
 }
-const windowEnd=(s:PortfolioSnapshot)=>s.captureWindow?Date.parse(s.captureWindow.endedAt):at(s);
+const windowEnd=(s:PortfolioSnapshot)=>Object.hasOwn(s,"captureWindow")?Date.parse(s.captureWindow?.endedAt??""):at(s);
 function windowValid(s:PortfolioSnapshot){
- if(!s.captureWindow)return true; // legacy estimates explicitly labeled
+ if(!Object.hasOwn(s,"captureWindow"))return true; // legacy estimates explicitly labeled
+ if(!s.captureWindow)return false;
  const a=Date.parse(s.captureWindow.startedAt),b=windowEnd(s);
  return Number.isFinite(a)&&Number.isFinite(b)&&a===at(s)&&b>=a&&b-a<=120000;
 }
@@ -72,15 +73,18 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
   for(let i=1;i<rows.length;i++){
    let stepPnl=0,capital=0;
    const stepFlows:CashFlow[]=[];
+   const weights=new Map<string,number>();
    for(const address of accounts){
     const a=byDay.get(address+":"+day(rows[i-1])),b=byDay.get(address+":"+day(rows[i]));
     if(!a||!b)return missing();
     const s=dietzSegment(a,b,coverageFor(address,a,b));if(!s)return missing();
     stepPnl+=s.pnl;capital+=s.capital;deposits+=s.deposits;withdrawals+=s.withdrawals;flows.push(...s.flows);stepFlows.push(...s.flows);
+    for(const f of s.flows)weights.set(flowKey(f),signed(f)*(at(b)-f.timestamp)/(at(b)-at(a)));
    }
    const stepKeys=new Set(stepFlows.map(flowKey));
    for(const f of stepFlows){const other=pairs.get(flowKey(f));if(other&&!stepKeys.has(flowKey(other)))return missing();
-    if(other&&f.type==="DEPOSIT"){internal+=f.amount;deposits-=f.amount;withdrawals-=f.amount;}}
+    if(other){capital-=weights.get(flowKey(f))??0;
+     if(f.type==="DEPOSIT"){internal+=f.amount;deposits-=f.amount;withdrawals-=f.amount;}}}
    pnl+=stepPnl;
    const f=1+stepPnl/capital;
    if(!Number.isFinite(capital)||capital<=0||!Number.isFinite(f)||f<0)rateKnown=false;else factor*=f;
@@ -110,14 +114,29 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
 }
 export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],now=new Date(),read=readCashFlowCoverage):Promise<PortfolioHistoryMetrics>{
- const coverages:CashFlowCoverage[]=[];
+ const coverages:CashFlowCoverage[]=[],deadline=Date.now()+12000;
  const valid=snapshots.filter(s=>Number.isFinite(at(s))&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
  if(valid.length>=2){
   const first=day(valid[0]),last=day(valid.at(-1)!);
+  const relevant=walletSnapshots.filter(s=>addresses.some(a=>a.toLowerCase()===s.address.toLowerCase())&&Number.isFinite(at(s))&&day(s)>=first&&day(s)<=last);
+  const commonStart=Math.min(...relevant.map(at)),commonEnd=Math.max(...relevant.map(windowEnd).filter(Number.isFinite));
   for(const address of addresses){
    const rows=walletSnapshots.filter(s=>s.address.toLowerCase()===address.toLowerCase()&&Number.isFinite(at(s))&&day(s)>=first&&day(s)<=last).sort((a,b)=>at(a)-at(b));
-   if(rows.length<2)continue;
-   try{coverages.push(await read(address,at(rows[0]),windowEnd(rows.at(-1)!)));}catch(error){console.warn("cash_flow_coverage_unavailable",error instanceof Error&&["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(error.message)?error.message:"upstream_unavailable");/* unavailable is not zero */}
+   if(rows.length<2||Date.now()>=deadline||!Number.isFinite(commonStart)||!Number.isFinite(commonEnd))continue;
+   // Shared outer bounds let the aggregate identify both transfer legs even
+   // when only one is inside a particular wallet's staggered interval.
+   try{coverages.push(await read(address,commonStart,commonEnd,Math.min(6000,Math.max(1,deadline-Date.now()))));}
+   catch(error){
+    const msg=error instanceof Error?error.message:"unknown";
+    console.warn("cash_flow_coverage_unavailable",["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(msg)?msg:"upstream_unavailable");
+    // Never retry upstream cooldown/rate-limit failures immediately.
+    if(["Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete"].includes(msg)&&Date.now()<deadline){
+     const recent=rows.find(s=>at(s)>=at(rows.at(-1)!)-32*DAY);
+     if(recent&&recent!==rows[0]&&at(recent)<at(rows.at(-1)!)){
+      try{coverages.push(await read(address,at(recent),commonEnd,Math.min(4000,Math.max(1,deadline-Date.now()))));}catch{/* unknown remains unknown */}
+     }
+    }
+   }
   }
  }
  return adjustedHistoryMetrics(snapshots,walletSnapshots,addresses,coverages,now);

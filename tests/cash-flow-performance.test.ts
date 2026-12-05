@@ -53,3 +53,40 @@ test("official v2 activity query disables exclusion, walks cursors and classifie
  await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:{data:[],pagination:{has_more:true,next_cursor:null}},source:"network",observedAt:new Date().toISOString()})),/Incomplete/);
  await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>{throw Error("rate limited")}),/rate limited/);
 });
+
+test("capture window containing cash flow or stale mark suppresses affected period",()=>{
+ const s=snap(start,100),e={...snap(end,150),captureWindow:{startedAt:new Date(end).toISOString(),endedAt:new Date(end+10000).toISOString()}};
+ assert.equal(dietzSegment(s,e,cover([flow(50,"DEPOSIT",end+5000)],A,start,end+10000)),null);
+ assert.equal(dietzSegment(s,e,cover([],A,start,end)),null);
+ assert.equal(dietzSegment(s,{...e,captureWindow:{...e.captureWindow,endedAt:new Date(end+121000).toISOString()}},cover([],A,start,end+121000)),null);
+ assert.ok(dietzSegment(s,e,cover([],A,start,end+10000)));
+});
+test("exact Beijing dates and observed NAV drawdown",()=>{
+ const a=snap(start,100),b=snap(start+DAY,110),c=snap(start+2*DAY,105);
+ const m=adjustedHistoryMetrics([a,b,c],[a,b,c],[A],[cover([],A,start,start+2*DAY)],new Date(start+2*DAY+1000));
+ nearly(m.cashFlow?.nav?.maxDrawdown??null,105/110-1);
+ assert.equal(m.cashFlow?.verification,"indexed-only");assert.equal(m.cashFlow?.legacySnapshotCount,3);
+ const x=snap(start+8*DAY,120);
+ assert.equal(adjustedHistoryMetrics([a,x],[a,x],[A],[cover([],A,start,start+8*DAY)],new Date(start+8*DAY+1)).change7d,null);
+ const y=snap(start+7*DAY-60000,120);
+ const exact=adjustedHistoryMetrics([a,y],[a,y],[A],[cover([],A,start,start+7*DAY)],new Date(start+7*DAY+1));
+ nearly(exact.change7d,0.2);assert.ok(exact.cashFlow!.periods!.d7!.elapsedDays<7);
+});
+test("matched internal pair removed from gross flows and capital; staggered boundary suppressed",()=>{
+ const t=start+DAY/2,raw=[snap(start,100),snap(start+300000,100,B),snap(end,71),snap(end+300000,130,B)];
+ const agg=aggregateCompleteHistory(raw,[A,B]);
+ const m=adjustedHistoryMetrics(agg,raw,[A,B],[cover([flow(30,"WITHDRAWAL",t)]),cover([flow(30,"DEPOSIT",t,B)],B,start+300000,end+300000)],new Date(end+600000));
+ assert.equal(m.cashFlow?.depositsSinceStart,0);assert.equal(m.cashFlow?.withdrawalsSinceStart,0);assert.equal(m.cashFlow?.matchedInternalTransfers,30);
+ nearly(m.change1d,1/200);
+ const late=end+120000;
+ const bad=adjustedHistoryMetrics(agg,raw,[A,B],[cover([flow(30,"WITHDRAWAL",late)],A,start,end+300000),cover([flow(30,"DEPOSIT",late,B)],B,start+300000,end+300000)],new Date(end+600000));
+ assert.equal(bad.balanceChange1d,null);
+});
+test("recent returns survive deterministic older-history rejection",async()=>{
+ const first=snap(start,100),recent=snap(start+39*DAY,110),latest=snap(start+40*DAY,111);
+ const m=await loadAdjustedHistoryMetrics([first,recent,latest],[first,recent,latest],[A],new Date(start+40*DAY+1000),async(address,a,b)=>{
+  if(a===start)throw Error("Unverified cash flow row");
+  return cover([],address,a,b);
+ });
+ assert.equal(m.balanceChange1d,1);assert.equal(m.balanceChangeSinceStart,null);assert.equal(m.cashFlow?.status,"partial");
+});
