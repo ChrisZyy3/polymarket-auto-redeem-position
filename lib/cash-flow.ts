@@ -1,7 +1,8 @@
 import { config } from "./config";
 import { readPublicJson, type PublicRead } from "./public-api-reader";
 export type CashFlow={address:string;timestamp:number;amount:number;type:"DEPOSIT"|"WITHDRAWAL";transactionHash:string};
-export type CashFlowCoverage={address:string;start:number;end:number;flows:CashFlow[]};
+export type CashFlowReconciliation={status:"unavailable"}|{status:"matched"|"mismatch";from:number;to:number;difference:number};
+export type CashFlowCoverage={address:string;start:number;end:number;flows:CashFlow[];storage?:"durable"|"live";observedAt?:number;reconciliation?:CashFlowReconciliation};
 type Reader=(url:URL)=>Promise<PublicRead<unknown>>;
 const WALLET=/^0x[0-9a-f]{40}$/i,HASH=/^0x[0-9a-f]{64}$/i;
 const PAGE=300,MAX_PAGES=24;

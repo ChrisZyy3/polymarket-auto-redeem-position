@@ -54,10 +54,10 @@ export function reconcileIndexedCoverage(coverage,points){
  return {status:Math.abs(difference)<=0.01?"matched":"mismatch",from:a.timestamp,to:b.timestamp,difference};
 }
 export function initializeLedgerSql(sql){
- sql.exec("CREATE TABLE IF NOT EXISTS indexed_cash_flow_ledger (id INTEGER PRIMARY KEY, payload TEXT, attempt_day TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0, success_day TEXT)");
+ sql.exec("CREATE TABLE IF NOT EXISTS indexed_cash_flow_ledger (id INTEGER PRIMARY KEY, payload TEXT, attempt_day TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0, shared_blocked_until INTEGER NOT NULL DEFAULT 0, success_day TEXT)");
 }
 function meta(sql){
- return sql.exec("SELECT attempt_day,attempts,next_attempt_at,success_day FROM indexed_cash_flow_ledger WHERE id=1").toArray()[0]??{attempt_day:null,attempts:0,next_attempt_at:0,success_day:null};
+ return sql.exec("SELECT attempt_day,attempts,next_attempt_at,shared_blocked_until,success_day FROM indexed_cash_flow_ledger WHERE id=1").toArray()[0]??{attempt_day:null,attempts:0,next_attempt_at:0,shared_blocked_until:0,success_day:null};
 }
 function stored(sql){
  const row=sql.exec("SELECT payload FROM indexed_cash_flow_ledger WHERE id=1").toArray()[0];
@@ -89,7 +89,8 @@ export async function syncIndexedLedger(sql,env,address,now,fetcher=fetch,clock=
   const response=await fetcher(READER,{method:"POST",headers:{"authorization":"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({user:address,start,end}),redirect:"manual",signal:AbortSignal.timeout(25000)});
   if(!response.ok){
    const wait=retryAfter(response,clock());
-   if(wait>30*60000)sql.exec("UPDATE indexed_cash_flow_ledger SET next_attempt_at=? WHERE id=1",clock()+wait);
+   const until=Math.max(now+30*60000,clock()+wait);
+   if(response.status===429||wait>0)sql.exec("UPDATE indexed_cash_flow_ledger SET next_attempt_at=?,shared_blocked_until=? WHERE id=1",until,until);
    return {ok:false,status:response.status};
   }
   if(response.headers.get("x-cash-flow-reader")!=="vercel-v1")throw Error("Invalid reader marker");
@@ -102,7 +103,8 @@ export async function syncIndexedLedger(sql,env,address,now,fetcher=fetch,clock=
   const payload=JSON.stringify({version:1,coverage,observedAt,reconciliation});
   if(new TextEncoder().encode(payload).length>MAX_BYTES)throw Error("Ledger size cap exceeded");
   // One SQL statement atomically publishes coverage, metadata and daily success.
-  sql.exec("UPDATE indexed_cash_flow_ledger SET payload=?,success_day=?,next_attempt_at=0 WHERE id=1",payload,day);
+  const nativeWait=typeof body.nativeRetryAfterMs==="number"&&Number.isFinite(body.nativeRetryAfterMs)&&body.nativeRetryAfterMs>0?body.nativeRetryAfterMs:0;
+  sql.exec("UPDATE indexed_cash_flow_ledger SET payload=?,success_day=?,next_attempt_at=0,shared_blocked_until=? WHERE id=1",payload,day,nativeWait?clock()+Math.max(nativeWait,30*60000):0);
   return {ok:true,flows:coverage.flows.length,reconciliation:reconciliation.status};
  }catch{return {ok:false,status:null};}
 }
@@ -128,11 +130,17 @@ export function ledgerSyncWindow(now){
 export async function runDailyIndexedLedgerSync(env,addresses,historyReady,now=Date.now()){
  if(!historyReady||!ledgerSyncWindow(now)||!TOKEN.test(env.POSITION_READER_TOKEN??""))return {skipped:true};
  const day=bjtDay(now);
+ const statuses=[];
  for(const address of addresses){
   const stub=ledgerInstance(env,address);
   const status=await stub.fetch("https://internal/cash-flow-status?wallet="+address);
-  if(!status.ok)continue;
-  if(!ledgerEligible(await status.json(),day,now))continue;
+  if(!status.ok)return {skipped:"ledger_status_unavailable"};
+  statuses.push({address,stub,meta:await status.json()});
+ }
+ // A provider cooldown reported by any wallet applies across ledger reads.
+ if(statuses.some(s=>Number(s.meta.shared_blocked_until??0)>now))return {skipped:"shared_retry_after"};
+ for(const {address,stub,meta} of statuses){
+  if(!ledgerEligible(meta,day,now))continue;
   const result=await stub.fetch("https://internal/cash-flow-sync?wallet="+address,{method:"POST"});
   if(!result.ok)return {ok:false,status:result.status};
   const row=await result.json();

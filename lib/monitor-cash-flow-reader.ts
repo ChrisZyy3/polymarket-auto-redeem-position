@@ -64,9 +64,11 @@ export function createMonitorCashFlowHandler(options:Options,deps:Dependencies={
    const observedAt=deps.clock();
    // Independent official accounting endpoint is an optional cross-check, not
    // independent chain proof; failure must not erase successfully read flows.
-   let points:NativeCashFlowPoint[]=[];
-   try{points=await deps.native(user);}catch{/* unavailable remains unknown */}
-   return Response.json({version:1,coverage,observedAt,native:points},{headers});
+   let points:NativeCashFlowPoint[]=[],nativeRetryAfterMs=0;
+   try{points=await deps.native(user);}catch(error){
+    if(error instanceof PublicApiError&&(error.status===429||(error.retryAfterMs??0)>0))nativeRetryAfterMs=Math.max(1800000,error.retryAfterMs??0);
+   }
+   return Response.json({version:1,coverage,observedAt,native:points,nativeRetryAfterMs},{headers});
   }catch(error){
    if(error instanceof PublicApiError)return failure(error.status===429?429:503,error.kind,error.retryAfterMs);
    return failure(503,"cash_flow_unavailable");
