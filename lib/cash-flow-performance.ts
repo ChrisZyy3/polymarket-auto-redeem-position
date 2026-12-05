@@ -1,6 +1,7 @@
 import {calculateHistoryMetrics,type PortfolioSnapshot,type PortfolioHistoryMetrics} from "./portfolio-history";
 import {shanghaiCalendarDay} from "./position-change";
-import {readCashFlowCoverage,type CashFlowCoverage,type CashFlow} from "./cash-flow";
+import {type CashFlowCoverage,type CashFlow} from "./cash-flow";
+import {readLedgerCashFlowCoverage} from "./cash-flow-ledger-client";
 const DAY=86400000, at=(s:PortfolioSnapshot)=>Date.parse(s.recordedAt);
 const day=(s:PortfolioSnapshot)=>shanghaiCalendarDay(new Date(s.recordedAt));
 const signed=(f:CashFlow)=>f.type==="DEPOSIT"?f.amount:-f.amount;
@@ -36,6 +37,8 @@ export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:Cas
  // Second-resolution timestamps cannot establish order relative to a
  // subsecond snapshot in the same second. Suppress ambiguous windows.
  if(boundaryAmbiguous(start,c.flows)||boundaryAmbiguous(end,c.flows))return null;
+ const check=c.reconciliation;
+ if(check?.status==="mismatch"&&check.from<windowEnd(end)&&check.to>at(start))return null;
  const flows=c.flows.filter(f=>f.timestamp>a&&f.timestamp<b);
  const deposits=flows.reduce((n,f)=>n+(f.type==="DEPOSIT"?f.amount:0),0);
  const withdrawals=flows.reduce((n,f)=>n+(f.type==="WITHDRAWAL"?f.amount:0),0);
@@ -103,17 +106,24 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
  const one=period(ordered.find(s=>s.recordedAt===raw.yesterdayRecordedAt),latest&&day(latest)===shanghaiCalendarDay(now)?latest:undefined);
  const seven=period(lookback(7),latest),thirty=period(lookback(30),latest),all=period(first,latest);
  const status=all.pnl!==null?"complete":one.pnl!==null||seven.pnl!==null||thirty.pnl!==null?"partial":"unavailable";
+ const observed=coverages.filter(c=>c.storage==="durable"&&Number.isFinite(c.observedAt)).map(c=>c.observedAt!);
+ const byWallet=new Map(coverages.map(c=>[c.address,c]));
+ const ledger={wallets:accounts.filter(a=>byWallet.get(a)?.storage==="durable").length,requested:accounts.length,
+  matched:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="matched").length,
+  mismatch:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="mismatch").length,
+  unavailable:accounts.filter(a=>!["matched","mismatch"].includes(byWallet.get(a)?.reconciliation?.status??"")).length,
+  oldestObservedAt:observed.length?new Date(Math.min(...observed)).toISOString():null};
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,
   changeSinceStart:all.rate,balanceChangeSinceStart:all.pnl,annualizedSinceStart:all.annual,
   cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",verification:"indexed-only",
    legacySnapshotCount:walletSnapshots.filter(s=>accounts.includes(s.address.toLowerCase())&&!s.captureWindow).length,
-   matchedInternalTransfers:all.internal,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},nav:all.nav,
+   matchedInternalTransfers:all.internal,ledger,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},nav:all.nav,
    depositsSinceStart:all.deposits,withdrawalsSinceStart:all.withdrawals,
    netDepositSinceStart:all.deposits!==null&&all.withdrawals!==null?all.deposits-all.withdrawals:null,
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
 }
-export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],now=new Date(),read=readCashFlowCoverage):Promise<PortfolioHistoryMetrics>{
+export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],now=new Date(),read=readLedgerCashFlowCoverage):Promise<PortfolioHistoryMetrics>{
  const coverages:CashFlowCoverage[]=[],deadline=Date.now()+12000;
  const valid=snapshots.filter(s=>Number.isFinite(at(s))&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
  if(valid.length>=2){
