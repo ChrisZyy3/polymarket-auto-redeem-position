@@ -6,10 +6,10 @@ import { readPortfolioHistoryFromCloudflare } from "@/lib/cloudflare-history-sto
 import { resolveHistorySource } from "@/lib/history-source";
 import {
   appendSnapshot,
-  calculateHistoryMetrics,
   snapshotsForAddress,
   type PortfolioHistory,
 } from "@/lib/portfolio-history";
+import { loadAdjustedHistoryMetrics } from "@/lib/cash-flow-performance";
 import { isValidEvmAddress } from "@/lib/polymarket";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +42,8 @@ export async function GET(request: NextRequest) {
       for (const snapshot of primary.value.snapshots) history = appendSnapshot(history, snapshot);
     }
     const snapshots = snapshotsForAddress(history, address);
-    return NextResponse.json({ snapshots, metrics: calculateHistoryMetrics(snapshots) }, { headers });
+    const metrics = await loadAdjustedHistoryMetrics(snapshots, snapshots, [address]);
+    return NextResponse.json({ snapshots, metrics }, { headers });
   } catch (error) {
     console.warn("Portfolio history unavailable", error instanceof Error ? error.message : "unknown");
     return NextResponse.json({ error: "Portfolio history temporarily unavailable" }, { status: 503, headers });
