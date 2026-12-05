@@ -88,7 +88,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
    pnl+=stepPnl;
    const f=1+stepPnl/capital;
    if(!Number.isFinite(capital)||capital<=0||!Number.isFinite(f)||f<0)rateKnown=false;else factor*=f;
-   if(rateKnown&&Number.isFinite(factor)){
+   if(rateKnown&&Number.isFinite(100*factor)){
     const index=100*factor;peak=Math.max(peak,index);
     const drawdown=peak>0?index/peak-1:0;maxDrawdown=Math.min(maxDrawdown,drawdown);
     points.push({recordedAt:rows[i].recordedAt,index,drawdown});

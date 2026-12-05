@@ -90,3 +90,9 @@ test("recent returns survive deterministic older-history rejection",async()=>{
  });
  assert.equal(m.balanceChange1d,1);assert.equal(m.balanceChangeSinceStart,null);assert.equal(m.cashFlow?.status,"partial");
 });
+
+test("empty or invalid numeric rows never masquerade as a successful coverage",async()=>{
+ for(const value of ["0x10","1e3"," ",true,null]){
+  await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:{data:[{proxy_wallet:A,type:"DEPOSIT",timestamp:(start+1000)/1000,usdc_size:value,transaction_hash:hash}],pagination:{has_more:false,next_cursor:null}},source:"network",observedAt:new Date().toISOString()})),/Unverified/);
+ }
+});

@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { appendFile } from "node:fs/promises";
+import { archiveCapturePhase } from "../lib/archive-capture-window";
 
 import { appendSnapshot } from "../lib/portfolio-history";
 import { readPortfolioHistory, writePortfolioHistory } from "../lib/portfolio-history-file";
@@ -18,8 +20,8 @@ async function main(): Promise<void> {
   const day = shanghaiCalendarDay(new Date());
   const verifyOnly = process.argv.includes("--verify-only");
   // Delayed schedules can start before the intended Beijing capture window.
-  const beijingMinute=()=>{const d=new Date(Date.now()+8*3600000);return d.getUTCHours()*60+d.getUTCMinutes();};
-  if(beijingMinute()<8*60){console.log("Before 08:00 Beijing; daily capture not due.");return;}
+  const pending=async()=>{if(process.env.GITHUB_OUTPUT)await appendFile(process.env.GITHUB_OUTPUT,"pending=true\n");};
+  if(!verifyOnly&&archiveCapturePhase(new Date())==="not_due"){await pending();console.log("Before 08:00 Beijing; daily capture not due.");return;}
   const [diskHistory, diskDaily] = await Promise.all([
     readPortfolioHistory(), readDailyPositionHistoryLocal(day),
   ]);
@@ -48,7 +50,7 @@ async function main(): Promise<void> {
 
   const missing = missingSnapshotWallets(addresses, day, history, daily);
   if (verifyOnly) {
-    if (missing.length&&beijingMinute()>=9*60+30) throw new Error("Beijing-day " + day + ": " + missing.length + " wallet snapshot(s) missing or inconsistent");
+    if (missing.length) throw new Error("Beijing-day " + day + ": " + missing.length + " wallet snapshot(s) missing or inconsistent");
     return;
   }
 
@@ -60,9 +62,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  if(beijingMinute()<9*60+30){
+  if(archiveCapturePhase(new Date())!=="fallback"){
     if(!sameJson(history,diskHistory))await writePortfolioHistory(history);
     if(daily&&!sameJson(daily,diskDaily))await writeDailyPositionHistoryLocal(daily);
+    await pending();
     console.log("Cloudflare morning capture still pending; no direct fallback before 09:30 Beijing.");
     return;
   }
