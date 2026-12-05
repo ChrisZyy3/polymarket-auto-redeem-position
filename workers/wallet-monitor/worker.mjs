@@ -7,6 +7,7 @@ import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-sched
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
 import { buildDailyHistoryCapture, validateDailyHistoryCapture } from "./history-snapshot.mjs";
+import {initializeLedgerSql,ledgerAuthorized,ledgerInstance,ledgerDoRoute,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
 
 // One configured wallet per Durable Object. Preserve the legacy address as a fallback.
 export function walletAddresses(env) {
@@ -39,6 +40,7 @@ export class WalletMonitor {
       ctx.blockConcurrencyWhile(async () => {
         ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, PRIMARY KEY(day,address))");
         ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS daily_portfolio_history_address_date ON daily_portfolio_history(address,day)");
+      initializeLedgerSql(ctx.storage.sql);
       });
     }
   }
@@ -58,6 +60,17 @@ export class WalletMonitor {
     const url = new URL(request.url);
     // These endpoints are reachable only through this Worker binding, not the
     // public HTTP router. Use a dedicated DO name, never a monitored wallet ID.
+    if(["/cash-flow-status","/cash-flow-ledger","/cash-flow-sync"].includes(url.pathname)){
+      const address=url.searchParams.get("wallet")??"";
+      if(!walletAddresses(this.env).includes(address))return Response.json({error:"Wallet not allowed"},{status:403});
+      if(url.pathname==="/cash-flow-sync"){
+        if(request.method!=="POST")return Response.json({error:"Method not allowed"},{status:405});
+        if(!this.running)this.running=Promise.resolve(ledgerDoRoute(this.ctx.storage.sql,url.pathname,address,this.env,Date.now())).finally(()=>{this.running=null});
+        return this.running;
+      }
+      if(request.method!=="GET")return Response.json({error:"Method not allowed"},{status:405});
+      return ledgerDoRoute(this.ctx.storage.sql,url.pathname,address,this.env,Date.now());
+    }
     if(url.pathname==="/history-status" && request.method==="GET"){
       const day=url.searchParams.get("date")||"";
       if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
@@ -522,11 +535,13 @@ export default {
       }
       // The daily history writer reuses the exact full-position snapshots
       // already stored by each wallet DO. It never issues a second positions read.
+      let historyReady=false;
       try {
         const observedAtMs=Date.now();
-        await runDailyHistorySnapshot(env,fetch,
+        const historyResult=await runDailyHistorySnapshot(env,fetch,
           Number.isFinite(_event?.scheduledTime)?_event.scheduledTime:observedAtMs,
           observedAtMs);
+        historyReady=historyResult.complete===true;
       } catch(error) {
         console.error("wallet_history_snapshot_deferred",
           String(error?.message||"error").slice(0,140));
@@ -548,12 +563,25 @@ export default {
           at:Math.floor(Date.now()/1000),reason:"snapshot_or_provider_unavailable"
         }));
       }
+      // Ledger sync runs only after daily notifications and complete history.
+      // Failure never changes wallet health or digest state.
+      try{await runDailyIndexedLedgerSync(env,walletAddresses(env),historyReady);}
+      catch{console.error("wallet_cash_flow_ledger_deferred");}
     })());
   },
 
   async fetch(request, env) {
     const url=new URL(request.url);
     const path = url.pathname;
+    // Dedicated reader credential is still read-only. Writes are internal to
+    // scheduled Durable Objects; no external POST/PUT ledger route exists.
+    if(path==="/internal/cash-flow-ledger"){
+      if(!ledgerAuthorized(request,env))return Response.json({error:"Unauthorized"},{status:401,headers:{"cache-control":"no-store"}});
+      if(request.method!=="GET")return Response.json({error:"Method not allowed"},{status:405});
+      const address=url.searchParams.get("address")?.toLowerCase()??"";
+      if(!walletAddresses(env).includes(address))return Response.json({error:"Wallet not allowed"},{status:403});
+      return ledgerInstance(env,address).fetch("https://internal/cash-flow-ledger?wallet="+address,{method:"GET"});
+    }
     // Public, read-only history mirrors contain only the same public wallet
     // snapshots already archived in the public GitHub repository.
     if(request.method==="GET"&&["/history/portfolio","/history/positions"].includes(path)){
