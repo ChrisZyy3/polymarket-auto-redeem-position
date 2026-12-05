@@ -1,4 +1,4 @@
-import {NextResponse} from "next/server";
+import {NextRequest,NextResponse} from "next/server";
 import {trackedPortfolioAccounts} from "@/lib/tracked-accounts";
 import {resolveHistorySource} from "@/lib/history-source";
 import {readPortfolioHistoryFromRawUrl} from "@/lib/github-history-store";
@@ -8,10 +8,11 @@ import {appendSnapshot,type PortfolioHistory} from "@/lib/portfolio-history";
 import {readPortfolioHistoryFromCloudflare} from "@/lib/cloudflare-history-store";
 import {loadAdjustedHistoryMetrics} from "@/lib/cash-flow-performance";
 export const dynamic="force-dynamic";
-export async function GET(){
+export async function GET(request:NextRequest){
  const headers={"Cache-Control":"no-store, max-age=0"};
  try{
   const addresses=trackedPortfolioAccounts();
+  if(request.nextUrl.searchParams.get("registry")==="1")return NextResponse.json({addresses,history:null},{headers});
   try{
    const source=resolveHistorySource();
    const [backup,primary]=await Promise.allSettled([source.kind==="github"?readPortfolioHistoryFromRawUrl(source):readPortfolioHistory(),readPortfolioHistoryFromCloudflare()]);

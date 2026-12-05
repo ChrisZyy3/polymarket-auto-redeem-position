@@ -1779,8 +1779,8 @@ function formatHistoryChange(
     return isEnglish ? "Collecting data" : "数据积累中";
   }
   const percent = formatSignedPercent(rate, isEnglish);
-  if (percent === "数据积累中" || percent === "Collecting data") return percent;
   const amount = `${balanceChange >= 0 ? "+" : "-"}$${formatNumber(Math.abs(balanceChange))}`;
+  if (percent === "数据积累中" || percent === "Collecting data") return isEnglish?amount+" (return unavailable)":amount+"（收益率不可用）";
   if (typeof annualizedRate !== "number" || !Number.isFinite(annualizedRate)) {
     return isEnglish ? `${amount} (${percent})` : `${amount}（${percent}）`;
   }
@@ -1841,6 +1841,9 @@ function CashFlowNote({info,isEnglish}:{info:CashFlowPerformanceInfo;isEnglish:b
   {info.status!=="complete"&&<p role="status">{isEnglish?"Cash-flow history incomplete; unverified returns are hidden.":"资金流水不完整；未核实收益已隐藏。"}</p>}
   <p>{isEnglish?"Since first snapshot":"自首个快照"} · {isEnglish?"Deposits":"入金"} {amount(info.depositsSinceStart)} · {isEnglish?"Withdrawals":"出金"} {amount(info.withdrawalsSinceStart)} · {isEnglish?"Net deposits":"净入金"} {amount(info.netDepositSinceStart)}</p>
   {info.moneyWeightedAnnualizedSinceStart!==null&&<p>{isEnglish?"Money-weighted annualized (XIRR)":"资金加权年化（XIRR）"}: {formatAnnualizedPercent(info.moneyWeightedAnnualizedSinceStart,isEnglish)}</p>}
-  <p>{isEnglish?"Source: Polymarket reported cash flows; linked Modified Dietz estimates, not exact TWR.":"来源：Polymarket 官方活动流水；链式 Modified Dietz 为估算，非精确 TWR。"}</p>
+  <p>{isEnglish?"Indexed activity only; not independently reconciled. Legacy snapshot timing may be unknown. Linked Modified Dietz is an estimate, not exact TWR.":"仅依据官方索引流水，尚未独立对账；旧快照的采集窗口可能未知。链式 Modified Dietz 为估算，非精确 TWR。"}</p>
+  {info.legacySnapshotCount!==undefined&&<p>{isEnglish?"Legacy snapshots without collection window: ":"缺少采集窗口的历史快照："}{info.legacySnapshotCount}</p>}
+  {info.periods&&<p>{(["d7","d30"] as const).map(k=>info.periods?.[k]?k.slice(1)+"D: "+info.periods[k]!.elapsedDays.toFixed(2)+(isEnglish?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
+  {info.nav&&<p>{isEnglish?"Estimated net value (base 100)":"估算净值（基准100）"} {info.nav.points.at(-1)?.index.toFixed(3)} · {isEnglish?"Max observed drawdown":"最大观测回撤"} {(100*info.nav.maxDrawdown).toFixed(2)}%</p>}
  </div>;
 }
