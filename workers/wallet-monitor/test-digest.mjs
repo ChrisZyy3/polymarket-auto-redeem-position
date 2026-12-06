@@ -40,10 +40,14 @@ const report=composeDailyDigest("2026-10-24",[
 ],ms);
 assert(report.title.includes("DAILY")&&report.skipBalanceFooter &&
   report.desp.includes("745.00")&&report.desp.includes("155.00")===false&&
-  report.desp.includes("待赎回预计金额")&&
+  report.desp.includes("快照内已结算资产估值")&&
+  !report.desp.includes("待赎回")&&!report.short.includes("待赎回")&&
+  !report.desp.includes("优先处理")&&!report.desp.includes("Resolved market")&&
   report.desp.includes("未结算持仓估算市值")&&
   report.desp.includes("ChrisZyy")&&report.desp.includes("PigsWallet"),
   "daily summary combines wallet cash+live+claimable without double counting");
+const zeroClaim=composeDailyDigest("2026-10-24",[{label:"Test",balance:"100.00 pUSD",snapshot:summarizeWalletPositions([market],now)}],ms);
+assert(zeroClaim.desp.includes("195.00")&&!zeroClaim.desp.includes("已结算资产估值")&&!zeroClaim.short.includes("待赎回"),"routine auto-redemption report hides zero and manual claim content without changing totals");
 const reportWithMissing=composeDailyDigest("2026-10-24",[
   {label:"ChrisZyy",balance:null,snapshot:aggregate},
   {label:"RealChris",balance:"0.00 pUSD",snapshot:summarizeWalletPositions([],now)}
