@@ -113,11 +113,12 @@ export function composeDailyDigest(day, wallets, observedAtMs) {
     "#### 💰 资产概况",
     "- **链上 pUSD**："+(completeBalances?dollar(free):"部分钱包余额暂不可用"),
     "- **未结算持仓估算市值**："+(completePositions?dollar(open):"部分仓位市值缺失"),
-    "- **待赎回预计金额**："+dollar(pending),
+    ...(pending>0?["- **快照内已结算资产估值**："+dollar(pending)]:[]),
     "- **估算资产合计**："+(total==null?"暂不能完整估算": "**"+dollar(total)+"**"),
     "- **未结算持仓估算毛浮盈亏**："+(hasGross?dollar(gross):"成本或价格数据不足"),
     "",
-    "> 资产合计 = 链上 pUSD + 未结算市值 + 待赎回金额，避免已结算仓位重复计算。",
+    "> 资产合计 = 链上 pUSD + 未结算持仓市值"+(pending>0?" + 快照内已结算资产估值":"")+"。",
+    ...(pending>0?["> 已结算资产估值与链上余额存在采集时间差，此项不是手动操作提醒。"]:[]),
     "> 链上 pUSD 未扣挂单占用；市值取 Data API 价格估算，不代表可立即成交的金额。",
     "> 毛浮盈亏不含手续费、Gas，也不等于账户已实现净利润。",
     ""
@@ -129,17 +130,8 @@ export function composeDailyDigest(day, wallets, observedAtMs) {
       "- 链上 pUSD："+(w.balance??"暂时无法获取"),
       "- 未结算："+p.openCount+" 个选项 · 市值 "+
         (p.openValueIncomplete?"部分数据缺失":dollar(p.openValue)),
-      "- 待赎回："+p.pendingCount+" 个选项 · 预计 "+dollar(p.pendingRedeemValue),
+
       "- 估算毛浮盈亏："+(p.openPnlIncomplete?"暂无完整成本数据":dollar(p.openGrossPnl)));
-    if(p.pending.length){
-      lines.push("**💰 优先处理的待赎回仓位**");
-      for(const entry of p.pending.slice(0,3)){
-        const title=label(entry.title)+" / "+label(entry.outcome);
-        const href=/^[a-zA-Z0-9_-]+$/.test(entry.eventSlug)
-          ? "https://polymarket.com/event/"+entry.eventSlug:null;
-        lines.push("- "+(href?"["+title+"]("+href+")":title)+" · "+dollar(entry.value));
-      }
-    }
     if(p.upcoming.length){
       lines.push("**⏳ 未来七天预计结束**");
       for(const entry of p.upcoming.slice(0,2))
@@ -150,7 +142,7 @@ export function composeDailyDigest(day, wallets, observedAtMs) {
   }
   return {formatVersion:3,skipBalanceFooter:true,
     title:"📊 DAILY · Polymarket · "+day,
-    short:wallets.length+" 钱包 · 活跃 "+dollar(open)+" · 待赎回 "+dollar(pending),
+    short:wallets.length+" 钱包 · 活跃 "+dollar(open),
     desp:lines.join("\n")};
 }
 // Dedicated coordinator Durable Object. Both date marker and pending message must
