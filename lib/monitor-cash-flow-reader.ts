@@ -25,12 +25,19 @@ async function initialStart(wallets:Set<string>,end:number){
  if(!dates.length)throw Error("No historical valuation baseline");
  return Math.floor(Math.min(...dates)/1000)*1000;
 }
+class NativeDiagnosticError extends Error {
+ constructor(readonly reason:"native_no_series"|"native_no_daily_points"|"native_invalid_payload"){super(reason);}
+}
 async function native(address:string):Promise<NativeCashFlowPoint[]>{
  const url=new URL("/v2/user-pnl",config.polymarketDataApiBaseUrl);
  url.search=new URLSearchParams({user:address,interval:"all",fidelity:"1d"}).toString();
  const result=await readPublicJson("pnl",url,{timeoutMs:3000});
- const series=parseNativePnl(result.data,address);
- return series?recentDailyPnl(series).points.map(p=>({timestamp:p.timestamp*1000,net:p.cashflow_net})):[];
+ let series:ReturnType<typeof parseNativePnl>;
+ try{series=parseNativePnl(result.data,address);}catch{throw new NativeDiagnosticError("native_invalid_payload");}
+ if(!series)throw new NativeDiagnosticError("native_no_series");
+ const points=recentDailyPnl(series).points;
+ if(!points.length)throw new NativeDiagnosticError("native_no_daily_points");
+ return points.map(p=>({timestamp:p.timestamp*1000,net:p.cashflow_net}));
 }
 /** The existing reader credential remains read-only. Only the worker may
  * schedule and persist the indexed ledger; this route never writes upstream. */
@@ -64,11 +71,16 @@ export function createMonitorCashFlowHandler(options:Options,deps:Dependencies={
    const observedAt=deps.clock();
    // Independent official accounting endpoint is an optional cross-check, not
    // independent chain proof; failure must not erase successfully read flows.
-   let points:NativeCashFlowPoint[]=[],nativeRetryAfterMs=0;
-   try{points=await deps.native(user);}catch(error){
-    if(error instanceof PublicApiError&&(error.status===429||(error.retryAfterMs??0)>0))nativeRetryAfterMs=Math.max(1800000,error.retryAfterMs??0);
+   let points:NativeCashFlowPoint[]=[],nativeRetryAfterMs=0,nativeDiagnostic:string|null=null;
+   try{points=await deps.native(user);if(!points.length)nativeDiagnostic="native_points_empty";}catch(error){
+    if(error instanceof NativeDiagnosticError)nativeDiagnostic=error.reason;
+    else if(error instanceof PublicApiError){
+     const limited=error.status===429||(error.retryAfterMs??0)>0;
+     nativeDiagnostic=limited?"native_api_rate_limited":"native_api_error";
+     if(limited)nativeRetryAfterMs=Math.max(1800000,error.retryAfterMs??0);
+    }else nativeDiagnostic="native_unexpected_error";
    }
-   return Response.json({version:1,coverage,observedAt,native:points,nativeRetryAfterMs},{headers});
+   return Response.json({version:1,coverage,observedAt,native:points,nativeRetryAfterMs,nativeDiagnostic},{headers});
   }catch(error){
    if(error instanceof PublicApiError)return failure(error.status===429?429:503,error.kind,error.retryAfterMs);
    return failure(503,"cash_flow_unavailable");
