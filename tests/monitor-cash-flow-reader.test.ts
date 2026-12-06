@@ -17,7 +17,7 @@ test("fixed authenticated read uses allowed wallet and explicit or historical wi
  assert.equal(reads,0);
  const response=await handler(req({user:a,start:null,end}));
  assert.equal(response.status,200);assert.equal(response.headers.get("x-cash-flow-reader"),"vercel-v1");
- const result=await response.json();assert.equal(result.coverage.start,start);assert.deepEqual(result.native,[]);
+ const result=await response.json();assert.equal(result.coverage.start,start);assert.deepEqual(result.native,[]);assert.equal(result.nativeDiagnostic,"native_unexpected_error");
  assert.equal(initials,1);assert.equal(reads,1);
  assert.equal((await handler(req({user:a,start,end}))).status,200);assert.equal(initials,1);assert.equal(reads,2);
 });
