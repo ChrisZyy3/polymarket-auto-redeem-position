@@ -34,23 +34,31 @@ export function mergeIndexedCoverage(old,next,address){
  if(!validIndexedCoverage(result,address))throw Error("Invalid merged coverage");
  return result;
 }
-export function reconcileIndexedCoverage(coverage,points){
- const unavailable={status:"unavailable"};
- if(!Array.isArray(points)||points.length>45)return unavailable;
+const NATIVE_REASONS=new Set(["native_no_series","native_no_daily_points","native_invalid_payload","native_api_rate_limited","native_api_error","native_unexpected_error","native_points_empty"]);
+export function reconcileIndexedCoverage(coverage,points,nativeDiagnostic){
+ const unavailable=reason=>({status:"unavailable",reason});
+ if(NATIVE_REASONS.has(nativeDiagnostic))return unavailable(nativeDiagnostic);
+ if(!Array.isArray(points)||points.length>45)return unavailable("native_invalid_points");
+ if(!points.length)return unavailable("native_points_empty");
  const seen=new Set(),usable=[];
+ let inRange=0;
  for(const p of points){
-  if(!p||!epoch(p.timestamp)||p.timestamp%DAY!==0||seen.has(p.timestamp)||
-     (p.net!==null&&(typeof p.net!=="number"||!Number.isFinite(p.net))))return unavailable;
+  if(!p||!epoch(p.timestamp)||(p.net!==null&&(typeof p.net!=="number"||!Number.isFinite(p.net))))return unavailable("native_invalid_point");
+  if(p.timestamp%DAY!==0)return unavailable("native_off_grid");
+  if(seen.has(p.timestamp))return unavailable("native_duplicate_timestamp");
   seen.add(p.timestamp);
-  if(p.timestamp>=coverage.start&&p.timestamp<=coverage.end&&p.net!==null)usable.push(p);
+  if(p.timestamp>=coverage.start&&p.timestamp<=coverage.end){
+   inRange++;
+   if(p.net!==null)usable.push(p);
+  }
  }
  usable.sort((a,b)=>a.timestamp-b.timestamp);
- if(usable.length<2)return unavailable;
+ if(usable.length<2)return unavailable(inRange>=2?"native_missing_cashflow_net":"native_insufficient_in_range");
  const a=usable[0],b=usable.at(-1);
- if(coverage.flows.some(f=>f.timestamp===a.timestamp||f.timestamp===b.timestamp))return unavailable;
+ if(coverage.flows.some(f=>f.timestamp===a.timestamp||f.timestamp===b.timestamp))return unavailable("flow_on_boundary");
  const indexed=coverage.flows.filter(f=>f.timestamp>a.timestamp&&f.timestamp<b.timestamp).reduce((n,f)=>n+(f.type==="DEPOSIT"?f.amount:-f.amount),0);
  const native=b.net-a.net,difference=indexed-native;
- if(![indexed,native,difference].every(Number.isFinite))return unavailable;
+ if(![indexed,native,difference].every(Number.isFinite))return unavailable("nonfinite_difference");
  return {status:Math.abs(difference)<=0.01?"matched":"mismatch",from:a.timestamp,to:b.timestamp,difference};
 }
 export function initializeLedgerSql(sql){
@@ -99,13 +107,13 @@ export async function syncIndexedLedger(sql,env,address,now,fetcher=fetch,clock=
     !validIndexedCoverage(body.coverage,address)||body.coverage.end!==end||(start!==null&&body.coverage.start!==start))
    throw Error("Invalid indexed reader envelope");
   const coverage=mergeIndexedCoverage(old?.coverage??null,body.coverage,address);
-  const reconciliation=reconcileIndexedCoverage(coverage,body.native);
+  const reconciliation=reconcileIndexedCoverage(coverage,body.native,body.nativeDiagnostic);
   const payload=JSON.stringify({version:1,coverage,observedAt,reconciliation});
   if(new TextEncoder().encode(payload).length>MAX_BYTES)throw Error("Ledger size cap exceeded");
   // One SQL statement atomically publishes coverage, metadata and daily success.
   const nativeWait=typeof body.nativeRetryAfterMs==="number"&&Number.isFinite(body.nativeRetryAfterMs)&&body.nativeRetryAfterMs>0?body.nativeRetryAfterMs:0;
   sql.exec("UPDATE indexed_cash_flow_ledger SET payload=?,success_day=?,next_attempt_at=0,shared_blocked_until=? WHERE id=1",payload,day,nativeWait?clock()+Math.max(nativeWait,30*60000):0);
-  return {ok:true,flows:coverage.flows.length,reconciliation:reconciliation.status};
+  return {ok:true,flows:coverage.flows.length,reconciliation:reconciliation.status,reconciliationReason:reconciliation.reason??null};
  }catch{return {ok:false,status:null};}
 }
 export function ledgerDoRoute(sql,path,address,env,now,fetcher=fetch,clock=Date.now){
@@ -145,7 +153,7 @@ export async function runDailyIndexedLedgerSync(env,addresses,historyReady,now=D
   const result=await stub.fetch("https://internal/cash-flow-sync?wallet="+address,{method:"POST"});
   if(!result.ok)return {ok:false,status:result.status};
   const row=await result.json();
-  console.info("wallet_cash_flow_ledger_sync",JSON.stringify({day,ok:row.ok===true,skipped:row.skipped===true,status:row.status??null,reconciliation:row.reconciliation??null}));
+  console.info("wallet_cash_flow_ledger_sync",JSON.stringify({day,ok:row.ok===true,skipped:row.skipped===true,status:row.status??null,reconciliation:row.reconciliation??null,reconciliationReason:row.reconciliationReason??null}));
   return row;
  }
  return {skipped:true};
