@@ -19,8 +19,12 @@ assert.throws(()=>mergeIndexedCoverage(original,coverage(end+DAY,end+2*DAY,[]),A
 assert.equal(validIndexedCoverage(coverage(first,end,[tx(first+DAY,1),tx(first+DAY,1)]),A),false);
 assert.deepEqual(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:30}]),{status:"matched",from:first,to:first+4*DAY,difference:0});
 assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:29}]).status,"mismatch");
-assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:null},{timestamp:first+4*DAY,net:30}]).status,"unavailable");
-assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+2*DAY,net:10}]).status,"unavailable");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:null},{timestamp:first+4*DAY,net:30}]).reason,"native_missing_cashflow_net");
+assert.equal(reconcileIndexedCoverage(original,[],"native_api_rate_limited").reason,"native_api_rate_limited");
+assert.equal(reconcileIndexedCoverage(original,[],"untrusted arbitrary message").reason,"native_points_empty");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first+1000,net:0}]).reason,"native_off_grid");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first-DAY,net:0}]).reason,"native_insufficient_in_range");
+assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+2*DAY,net:10}]).reason,"flow_on_boundary");
 const env={POSITION_READER_TOKEN:token};
 let calls=0;
 const read=async(url,init)=>{
@@ -41,7 +45,7 @@ const ok=await syncIndexedLedger(sql,env,A,resume,async(_url,init)=>{
  const body=JSON.parse(init.body);assert.equal(body.start,end-3*DAY);assert.equal(body.end,resume);
  return Response.json({version:1,coverage:coverage(body.start,resume,[tx(first+3*DAY,25)]),observedAt:resume,native:[]},{headers:{"x-cash-flow-reader":"vercel-v1"}});
 },()=>resume);
-assert.equal(ok.ok,true);
+assert.equal(ok.ok,true);assert.equal(ok.reconciliationReason,"native_points_empty");
 assert.deepEqual((await (await ledgerDoRoute(sql,"/cash-flow-ledger",A,env,resume)).json()).coverage.flows,[original.flows[0],tx(first+3*DAY,25)]);
 assert.equal(ledgerAuthorized(new Request("https://x",{headers:{authorization:"Bearer "+token}}),env),true);
 assert.equal(ledgerAuthorized(new Request("https://x",{headers:{authorization:"Bearer "+"c".repeat(64)}}),env),false);
