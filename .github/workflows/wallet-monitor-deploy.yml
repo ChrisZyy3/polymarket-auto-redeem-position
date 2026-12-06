@@ -1,0 +1,60 @@
+name: Wallet Monitor Production Deploy
+
+on:
+  pull_request:
+    paths:
+      - 'workers/wallet-monitor/**'
+      - 'scripts/deploy-wallet-monitor.mjs'
+      - 'scripts/test-deploy-wallet-monitor.mjs'
+      - '.github/workflows/wallet-monitor-deploy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'workers/wallet-monitor/**'
+      - 'scripts/deploy-wallet-monitor.mjs'
+      - 'scripts/test-deploy-wallet-monitor.mjs'
+      - '.github/workflows/wallet-monitor-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wallet-monitor-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Worker regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in workers/wallet-monitor/test*.mjs; do node "$f"; done
+          node --test scripts/test-deploy-wallet-monitor.mjs
+          node scripts/deploy-wallet-monitor.mjs --check
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publish and verify production Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/deploy-wallet-monitor.mjs
