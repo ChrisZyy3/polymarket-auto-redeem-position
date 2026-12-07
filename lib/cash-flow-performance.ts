@@ -38,7 +38,10 @@ export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:Cas
  // subsecond snapshot in the same second. Suppress ambiguous windows.
  if(boundaryAmbiguous(start,c.flows)||boundaryAmbiguous(end,c.flows))return null;
  const check=c.reconciliation;
- if(check?.status==="mismatch"&&check.from<windowEnd(end)&&check.to>at(start))return null;
+ if(check?.status==="mismatch"){
+  const blocked=check.conservativeRange?[check.conservativeRange]:check.unresolved??[check];
+  if(blocked.some(range=>range.from<windowEnd(end)&&range.to>at(start)))return null;
+ }
  const flows=c.flows.filter(f=>f.timestamp>a&&f.timestamp<b);
  const deposits=flows.reduce((n,f)=>n+(f.type==="DEPOSIT"?f.amount:0),0);
  const withdrawals=flows.reduce((n,f)=>n+(f.type==="WITHDRAWAL"?f.amount:0),0);
@@ -112,6 +115,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
   matched:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="matched").length,
   mismatch:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="mismatch").length,
   unavailable:accounts.filter(a=>!["matched","mismatch"].includes(byWallet.get(a)?.reconciliation?.status??"")).length,
+  providerMissing:accounts.filter(a=>{const r=byWallet.get(a)?.reconciliation;return r?.status==="unavailable"&&(r.reason==="native_cashflow_fields_missing"||r.reason==="native_missing_cashflow_net");}).length,
   oldestObservedAt:observed.length?new Date(Math.min(...observed)).toISOString():null};
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,

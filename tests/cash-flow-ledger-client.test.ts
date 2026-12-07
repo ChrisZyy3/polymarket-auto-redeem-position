@@ -28,3 +28,27 @@ test("known cooldown does not trigger live fallback; mismatch suppresses interse
  const s=(at:number,totalBalance:number):PortfolioSnapshot=>({address:a,recordedAt:new Date(at).toISOString(),totalBalance,positionsValue:totalBalance,availableBalance:0,positionCount:1});
  assert.equal(dietzSegment(s(start,100),s(end,101),c),null);
 });
+
+test("durable missing-provider reason is preserved, malformed reason is rejected",()=>{
+ const missing={...data,reconciliation:{status:"unavailable",reason:"native_cashflow_fields_missing"}};
+ assert.deepEqual(parseIndexedLedger(missing,a,end).reconciliation,missing.reconciliation);
+ assert.throws(()=>parseIndexedLedger({...missing,reconciliation:{status:"unavailable",reason:"bad reason!"}},a,end),/Invalid reconciliation reason/);
+});
+
+test("multiple unresolved ranges survive durable and live reads; malformed ledger fails closed",async()=>{
+ const r={status:"mismatch",from:start+2*DAY,to:start+3*DAY,difference:2,unresolved:[{from:start,to:end,difference:1},{from:start+2*DAY,to:start+3*DAY,difference:2}]};
+ const row={...data,coverage:{...data.coverage,end:start+3*DAY},observedAt:start+3*DAY,reconciliation:r};
+ const now=start+3*DAY;
+ assert.deepEqual(parseIndexedLedger(row,a,now).reconciliation,r);
+ const live=async(address:string,s:number,e:number)=>({address,start:s,end:e,flows:[]});
+ const read=createLedgerCashFlowReader({token,wallets:a},async()=>Response.json(row),live,()=>now);
+ assert.deepEqual((await read(a,start,now)).reconciliation,r);
+ assert.deepEqual((await read(a,start,now+1000)).reconciliation,r);
+ const invalid={...row,reconciliation:{...r,unresolved:[r.unresolved[0]]}};
+ assert.throws(()=>parseIndexedLedger(invalid,a,now),/Invalid unresolved/);
+ const bad=createLedgerCashFlowReader({token,wallets:a},async()=>Response.json(invalid),async()=>{throw Error("must not fall back");},()=>now);
+ await assert.rejects(bad(a,start,now),/Invalid durable reconciliation/);
+ const overflow={...r,unresolved:undefined,conservativeRange:{from:start,to:now}};
+ assert.deepEqual(parseIndexedLedger({...row,reconciliation:overflow},a,now).reconciliation,overflow);
+ assert.throws(()=>parseIndexedLedger({...row,reconciliation:{...overflow,conservativeRange:{from:start,to:end}}},a,now),/Invalid conservative/);
+});
