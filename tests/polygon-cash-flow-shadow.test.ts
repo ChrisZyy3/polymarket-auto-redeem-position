@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,createReceiptFallback} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,createReceiptFallback,readTransferWindow} from "../lib/polygon-cash-flow-shadow";
 import type {CashFlow} from "../lib/cash-flow";
 const a="0x"+"1".repeat(40),b="0x"+"2".repeat(40),h="0x"+"a".repeat(64),bh="0x"+"b".repeat(64);
 const word=(n:bigint)=>"0x"+n.toString(16).padStart(64,"0");
@@ -51,4 +51,14 @@ test("receipt fallback is bounded, verifies backup once, and never replaces pres
  const wrongChain=createReceiptFallback(async()=>null,async()=>{throw Error("must not read receipt");},async()=>{throw Error("Backup network mismatch");});
  await assert.rejects(wrongChain(h),/Backup network mismatch/);
  await assert.rejects(read("bad"),/Invalid transaction hash/);
+});
+
+test("window fallback discards partial primary evidence and requires verified backup",async()=>{
+ let checks=0,reads=0;
+ const read=await readTransferWindow(async()=>{throw Error("second directional RPC 403");},async()=>{reads++;return [[log()],[]];},async()=>{checks++;},a,15n,17n);
+ assert.equal(read.source,"backup");assert.deepEqual([...read.hashes],[h]);assert.deepEqual([checks,reads],[1,1]);
+ const empty=await readTransferWindow(async()=>[[],[]],async()=>{throw Error("must not retry empty");},async()=>{throw Error("must not verify");},a,15n,17n);
+ assert.equal(empty.source,"primary");assert.equal(empty.hashes.size,0);
+ await assert.rejects(readTransferWindow(async()=>[[log(b,b)],[]],async()=>{throw Error("must not replace malformed evidence");},async()=>{},a,15n,17n),/Invalid transfer/);
+ await assert.rejects(readTransferWindow(async()=>{throw Error("403");},async()=>{throw Error("must not query wrong chain");},async()=>{throw Error("Backup scan boundary mismatch");},a,15n,17n),/Backup scan boundary mismatch/);
 });

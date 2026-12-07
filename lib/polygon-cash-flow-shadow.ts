@@ -86,3 +86,22 @@ export function createReceiptFallback(primary:(hash:string)=>Promise<unknown>,ba
   return {receipt,source:"backup" as const};
  };
 }
+
+/** Read both directional filters atomically from one provider. If either
+ * transport read fails, discard the partial window and retry both on the
+ * verified backup. Validation happens AFTER provider selection; malformed or
+ * contradictory successful evidence is not hidden by fallback. */
+export async function readTransferWindow(
+ primary:()=>Promise<[unknown,unknown]>,backup:()=>Promise<[unknown,unknown]>,
+ verifyBackupWindow:()=>Promise<void>,address:string,from:bigint,to:bigint
+){
+ let pair:[unknown,unknown],source:"primary"|"backup"="primary";
+ try{pair=await primary();}catch{
+  await verifyBackupWindow();
+  pair=await backup();
+  source="backup";
+ }
+ const hashes=new Set<string>();
+ for(const logs of pair)for(const hash of scanTransactionHashes(logs,address,from,to))hashes.add(hash);
+ return {hashes,source};
+}
