@@ -1,0 +1,24 @@
+name: Polygon cash-flow shadow probe
+on:
+  pull_request:
+    paths:
+      - "lib/polygon-cash-flow-shadow.ts"
+      - "scripts/probe-polygon-cash-flow.ts"
+      - ".github/workflows/polygon-cash-flow-shadow.yml"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx tsx --test tests/polygon-cash-flow-shadow.test.ts
+      - run: npx tsx scripts/probe-polygon-cash-flow.ts

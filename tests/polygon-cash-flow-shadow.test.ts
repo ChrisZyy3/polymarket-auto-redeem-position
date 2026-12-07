@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes} from "../lib/polygon-cash-flow-shadow";
+import type {CashFlow} from "../lib/cash-flow";
+const a="0x"+"1".repeat(40),b="0x"+"2".repeat(40),h="0x"+"a".repeat(64),bh="0x"+"b".repeat(64);
+const word=(n:bigint)=>"0x"+n.toString(16).padStart(64,"0");
+const log=(from=b,to=a,n=10000000n,index="0x0")=>({address:PUSD,topics:[TRANSFER,walletTopic(from),walletTopic(to)],data:word(n),transactionHash:h,blockHash:bh,blockNumber:"0x10",logIndex:index,removed:false});
+const row:CashFlow={address:a,timestamp:0,type:"DEPOSIT",amount:10,transactionHash:h};
+const receipt=(logs:unknown[])=>({transactionHash:h,blockHash:bh,blockNumber:"0x10",status:"0x1",logs});
+test("receipt proves pUSD amount only, not capital semantics",()=>{
+ assert.equal(receiptEvidence(a,h,[row],receipt([log()]),16n),"amount_corroborated");
+ assert.equal(receiptEvidence(a,h,[row],receipt([log(a,b)]),16n),"amount_not_corroborated");
+ assert.equal(receiptEvidence(a,h,[row],receipt([log(b,a,15000000n),log(a,b,5000000n,"0x1")]),16n),"amount_corroborated");
+ assert.equal(receiptEvidence(a,h,[row,{...row,type:"WITHDRAWAL",amount:1}],receipt([log()]),16n),"unavailable");
+ assert.equal(receiptEvidence(a,h,[row],receipt([log()]),15n),"unavailable");
+ assert.equal(receiptEvidence(a,h,[row],receipt([log(),log()]),16n),"unavailable");
+ assert.equal(receiptEvidence(a,h,[row],receipt([{...log(),address:b}]),16n),"amount_not_corroborated");
+ assert.equal(receiptEvidence(a,h,[row],{...receipt([log()]),status:"0x0"},16n),"unavailable");
+ assert.equal(amountAtoms(0.0000001),null);
+ assert.equal(amountAtoms(0.123456),123456n);
+});
+test("bounded independent transfer scan deduplicates hashes and rejects invalid scope",()=>{
+ assert.deepEqual([...scanTransactionHashes([log(),log(a,b,1n,"0x1")],a,15n,17n)],[h]);
+ assert.throws(()=>scanTransactionHashes([log()],a,17n,18n),/Out of range/);
+ assert.throws(()=>scanTransactionHashes([log(b,b)],a,15n,17n),/Invalid transfer/);
+ assert.throws(()=>scanTransactionHashes([{...log(),removed:true}],a,15n,17n),/Invalid transfer/);
+});
