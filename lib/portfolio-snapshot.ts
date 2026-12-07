@@ -22,6 +22,9 @@ export async function capturePortfolioSnapshotWithPositions(
     fetchCashBalance(address),
   ]);
   const captureWindow={startedAt:recordedAt.toISOString(),endedAt:new Date().toISOString()};
+  const elapsed=Date.parse(captureWindow.endedAt)-Date.parse(captureWindow.startedAt);
+  if(!Number.isFinite(elapsed)||elapsed<0)throw Error("Invalid portfolio capture window");
+  if(elapsed>120000)console.info("portfolio_capture_extended",JSON.stringify({elapsedMs:elapsed}));
   const positionsValue = positions.reduce(
     (total, position) => total + position.currentValue,
     0,

@@ -12,6 +12,8 @@ const snap=summarizeWalletPositions([p],now);
 const baseline={eventHoldings:[p],lastSuccessAt:now,dailySnapshot:snap,lastActivitySuccessAt:now,
   eventBaselineAt:now,marketLastSuccessAt:now,eventActivitySuccesses:3};
 assert.equal(fullSnapshotDue(baseline,now+300),null);
+assert.equal(fullSnapshotDue(baseline,now+300,{historyPending:true}),"history_catchup");
+assert.equal(fullSnapshotDue(baseline,now+30,{historyPending:true}),null);
 assert.equal(fullSnapshotDue(baseline,now+3600),null);
 assert.equal(fullSnapshotDue(baseline,now+3600,{dailyPending:true}),"daily_catchup");
 assert.equal(fullSnapshotDue(baseline,now+86400),"daily");

@@ -26,6 +26,7 @@ export interface CashFlowPerformanceInfo {
   moneyWeightedAnnualizedSinceStart: number | null;
   verification?: "indexed-only";
   legacySnapshotCount?: number;
+  valuation?: {latestSnapshotAt:string|null;performanceThrough:string|null;excludedDays:number;latestRejected:boolean;longWindowDays?:number;activityCheckedDays?:number;activityUncertainDays?:number};
   matchedInternalTransfers?: number | null;
   ledger?: {wallets:number;requested:number;matched:number;mismatch:number;unavailable:number;providerMissing?:number;oldestObservedAt:string|null};
   periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number}|null>;
@@ -76,6 +77,28 @@ function lookbackSnapshot(
     }
   }
   return undefined;
+}
+
+/** Structural validity only. Long but complete captures remain stored; the
+ * return engine separately checks activity for non-atomic valuation windows. */
+export function valuationWindowValid(snapshot:PortfolioSnapshot):boolean {
+ const recorded=Date.parse(snapshot.recordedAt);
+ if(!Number.isFinite(recorded))return false;
+ if(!Object.hasOwn(snapshot,"captureWindow"))return true;
+ const a=Date.parse(snapshot.captureWindow?.startedAt??""),b=Date.parse(snapshot.captureWindow?.endedAt??"");
+ return Number.isFinite(a)&&Number.isFinite(b)&&a===recorded&&b>=a&&
+  shanghaiCalendarDay(new Date(a))===shanghaiCalendarDay(new Date(b));
+}
+/** Cloudflare wins unless its valuation is explicitly rejected and the
+ * archive holds an eligible same-day fallback. Never downgrade a good row. */
+export const ACTIVITY_CHECK_WINDOW_MS=120000;
+export function valuationWindowNeedsActivityCheck(snapshot:PortfolioSnapshot):boolean{
+ return valuationWindowValid(snapshot)&&!!snapshot.captureWindow&&Date.parse(snapshot.captureWindow.endedAt)-Date.parse(snapshot.captureWindow.startedAt)>ACTIVITY_CHECK_WINDOW_MS;
+}
+export function mergePrimarySnapshot(history:PortfolioHistory,primary:PortfolioSnapshot):PortfolioHistory {
+ const backup=history.snapshots.find(s=>s.address.toLowerCase()===primary.address.toLowerCase()&&snapshotDay(s)===snapshotDay(primary));
+ if(backup&&valuationWindowValid(backup)&&!valuationWindowValid(primary))return history;
+ return appendSnapshot(history,primary);
 }
 
 export function appendSnapshot(

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   appendSnapshot,
+  mergePrimarySnapshot,valuationWindowValid,
   calculateHistoryMetrics,
   type PortfolioHistory,
   type PortfolioSnapshot,
@@ -135,4 +136,13 @@ test("appendSnapshot preserves adjacent Beijing days across UTC midnight and ded
   assert.equal(both.snapshots.length, 2);
   const updated = appendSnapshot(both, third);
   assert.deepEqual(updated.snapshots.map(row => row.totalBalance), [100, 111]);
+});
+
+test("an invalid primary cannot overwrite a valid same-day repaired archive, and a valid primary can replace rejected history",()=>{
+ const bad={...snapshot("2026-12-06T23:55:44.000Z",100),captureWindow:{startedAt:"2026-12-06T23:55:44.000Z",endedAt:"2026-12-07T00:00:49.505Z"}};
+ const good={...snapshot("2026-12-07T02:15:00.000Z",110),captureWindow:{startedAt:"2026-12-07T02:15:00.000Z",endedAt:"2026-12-07T02:15:06.000Z"}};
+ assert.equal(valuationWindowValid(bad),true);assert.equal(valuationWindowValid(good),true);
+ const malformed={...bad,captureWindow:{...bad.captureWindow,endedAt:"2026-12-06T23:55:43.000Z"}};
+ assert.deepEqual(mergePrimarySnapshot({version:1,snapshots:[good]},malformed).snapshots,[good]);
+ assert.deepEqual(mergePrimarySnapshot({version:1,snapshots:[malformed]},good).snapshots,[good]);
 });

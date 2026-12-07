@@ -26,3 +26,10 @@ test("invalid values and wrong-day captures are not accepted", () => {
   assert.deepEqual(missingSnapshotWallets([a,b], day, history, {...daily, wallets:[daily.wallets[0], {...daily.wallets[1], positions:[{tokenId:"bad",size:100,price:1.1,value:110}]}]}), [b]);
   assert.deepEqual(missingSnapshotWallets([a,b], day, history, {...daily, wallets:[{...daily.wallets[0], recordedAt:"2026-11-28T01:10:00Z"},daily.wallets[1]]}), [a]);
 });
+
+test("extended complete capture is retained; malformed valuation remains missing",()=>{
+ const bad={...history.snapshots[1],captureWindow:{startedAt:recordedAt,endedAt:"2026-11-29T01:15:05.000Z"}};
+ assert.deepEqual(missingSnapshotWallets([a,b],day,{version:1,snapshots:[history.snapshots[0],bad]},daily),[]);
+ const malformed={...bad,captureWindow:{...bad.captureWindow,endedAt:"2026-11-29T01:09:59.000Z"}};
+ assert.deepEqual(missingSnapshotWallets([a,b],day,{version:1,snapshots:[history.snapshots[0],malformed]},daily),[b]);
+});

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {fetchCashFlowCoverage,type CashFlowCoverage,type CashFlow} from "../lib/cash-flow";
 import {adjustedHistoryMetrics,dietzSegment,moneyWeightedAnnualized,loadAdjustedHistoryMetrics} from "../lib/cash-flow-performance";
+import {valuationActivityKey,checkValuationActivity} from "../lib/valuation-activity";
 import {aggregateCompleteHistory} from "../lib/aggregate-history";
 import type {PortfolioSnapshot} from "../lib/portfolio-history";
 const A="0x"+"1".repeat(40),B="0x"+"2".repeat(40),hash="0x"+"a".repeat(64),DAY=86400000;
@@ -61,6 +62,35 @@ test("capture window containing cash flow or stale mark suppresses affected peri
  assert.equal(dietzSegment(s,{...e,captureWindow:{...e.captureWindow,endedAt:new Date(end+121000).toISOString()}},cover([],A,start,end+121000)),null);
  assert.ok(dietzSegment(s,e,cover([],A,start,end+10000)));
 });
+test("invalid latest valuation preserves prior cumulative/7/30 day returns, never yesterday",()=>{
+ const rows=Array.from({length:32},(_,i)=>snap(start+i*DAY,100+i));
+ const last=rows.at(-1)!;
+ last.captureWindow={startedAt:last.recordedAt,endedAt:new Date(Date.parse(last.recordedAt)+305000).toISOString()};
+ const c=cover([],A,start,start+31*DAY+305000);
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(start+31*DAY+306000));
+ assert.equal(m.balanceChange1d,null);
+ assert.equal(m.balanceChangeSinceStart,30);
+ assert.equal(m.balanceChange7d,7);assert.equal(m.balanceChange30d,30);
+ assert.equal(m.latestRecordedAt,last.recordedAt);
+ assert.equal(m.cashFlow?.valuation?.performanceThrough,rows[30].recordedAt);
+ assert.equal(m.cashFlow?.valuation?.latestRejected,true);assert.equal(m.cashFlow?.valuation?.excludedDays,1);
+});
+test("invalid intermediate valuation is skipped without losing intervening cash flows or mismatch protection",()=>{
+ const rows=[snap(start,100),snap(start+DAY,150),snap(start+2*DAY,155)];
+ rows[1].captureWindow={startedAt:rows[1].recordedAt,endedAt:new Date(start+DAY+305000).toISOString()};
+ const c=cover([flow(50,"DEPOSIT")],A,start,start+2*DAY);
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(start+2*DAY+1000));
+ assert.equal(m.balanceChangeSinceStart,5);assert.equal(m.balanceChange1d,null);assert.equal(m.cashFlow?.valuation?.excludedDays,1);
+ const mismatch={...c,reconciliation:{status:"mismatch" as const,from:start,to:start+DAY,difference:1}};
+ assert.equal(adjustedHistoryMetrics(rows,rows,[A],[mismatch],new Date(start+2*DAY+1000)).balanceChangeSinceStart,null);
+});
+test("aggregate excludes a day if any constituent valuation is rejected",()=>{
+ const rows=[snap(start,100),snap(start+1000,100,B),snap(end,105),snap(end+1000,105,B),snap(end+DAY,110),snap(end+DAY+1000,110,B)];
+ rows[5].captureWindow={startedAt:rows[5].recordedAt,endedAt:new Date(end+DAY+306000).toISOString()};
+ const agg=aggregateCompleteHistory(rows,[A,B]);
+ const m=adjustedHistoryMetrics(agg,rows,[A,B],[cover([],A,start,end+DAY+306000),cover([],B,start,end+DAY+306000)],new Date(end+DAY+307000));
+ assert.equal(m.balanceChangeSinceStart,10);assert.equal(m.balanceChange1d,null);assert.equal(m.cashFlow?.valuation?.latestRejected,true);
+});
 test("exact Beijing dates and observed NAV drawdown",()=>{
  const a=snap(start,100),b=snap(start+DAY,110),c=snap(start+2*DAY,105);
  const m=adjustedHistoryMetrics([a,b,c],[a,b,c],[A],[cover([],A,start,start+2*DAY)],new Date(start+2*DAY+1000));
@@ -115,4 +145,34 @@ test("all unresolved ranges block only intersecting return intervals",()=>{
  assert.equal(m.balanceChangeSinceStart,null);assert.equal(m.balanceChange1d,1);
  const overflow:CashFlowCoverage={...c,reconciliation:{status:"mismatch",from:start+2*DAY,to:start+3*DAY,difference:2,conservativeRange:{from:start,to:start+3*DAY}}};
  assert.equal(dietzSegment(rows[1],rows[2],overflow),null);
+});
+
+test("305-second complete capture is usable with indexed no-activity evidence, not by duration alone",()=>{
+ const s=snap(start,100),e={...snap(end,101),captureWindow:{startedAt:new Date(end).toISOString(),endedAt:new Date(end+305505).toISOString()}};
+ const c=cover([],A,start,end+306000),now=new Date(end+3600000);
+ const evidence=new Map([[valuationActivityKey(e),"clear" as const]]);
+ const m=adjustedHistoryMetrics([s,e],[s,e],[A],[c],now,evidence);
+ assert.equal(m.balanceChange1d,1);assert.equal(m.cashFlow?.valuation?.activityCheckedDays,1);
+ assert.equal(adjustedHistoryMetrics([s,e],[s,e],[A],[c],now).balanceChange1d,null);
+ assert.equal(adjustedHistoryMetrics([s,e],[s,e],[A],[c],now,new Map([[valuationActivityKey(e),"activity"]])).balanceChange1d,null);
+ const ambiguous=cover([flow(10,"DEPOSIT",end+1000)],A,start,end+306000);
+ assert.equal(adjustedHistoryMetrics([s,e],[s,e],[A],[ambiguous],now,evidence).balanceChange1d,null);
+});
+test("activity evidence checks full exact inclusive window and rejects ambiguous or stale responses",async()=>{
+ const e={...snap(end,101),captureWindow:{startedAt:new Date(end).toISOString(),endedAt:new Date(end+305505).toISOString()}};
+ const response=(data:unknown,source:"network"|"cache"="network")=>({data,source,observedAt:new Date(end+3600000).toISOString()});
+ const none={data:[],pagination:{has_more:false,next_cursor:null}};
+ const now=end+3600000;
+ assert.equal(await checkValuationActivity(e,2500,async u=>{
+  assert.equal(u.pathname,"/v2/activity");assert.equal(u.searchParams.get("exclude_deposits_withdrawals"),"false");
+  assert.equal(u.searchParams.get("start"),String(end/1000));assert.equal(u.searchParams.get("end"),String(Math.ceil((end+305505)/1000)));
+  assert.equal(u.searchParams.get("type"),null);
+  return response(none);
+ },now),"clear");
+ for(const type of ["TRADE","REDEEM","REWARD","SPLIT","MERGE","CONVERSION","DEPOSIT","WITHDRAWAL"]){
+  assert.equal(await checkValuationActivity(e,2500,async()=>response({data:[{type,timestamp:end/1000,proxy_wallet:A}],pagination:{has_more:true,next_cursor:"next"}}),now),"activity");
+ }
+ assert.equal(await checkValuationActivity(e,2500,async()=>response(none,"cache"),now),"unavailable");
+ assert.equal(await checkValuationActivity(e,2500,async()=>response({data:[],pagination:{has_more:true,next_cursor:"next"}}),now),"unavailable");
+ assert.equal(await checkValuationActivity(e,2500,async()=>response(none),end+306000),"unavailable");
 });

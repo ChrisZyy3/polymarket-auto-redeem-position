@@ -42,8 +42,9 @@ import { WalletConnectPanel } from "@/app/components/wallet-connect-panel";
 import { CardToggle } from "@/app/components/card-toggle";
 import { CollapsibleCard, useCardExpanded } from "@/app/components/collapsible-card";
 import { PortfolioHistoryChart } from "@/app/components/portfolio-history-chart";
+import { CashFlowDetails } from "@/app/components/cash-flow-details";
 import { calculateDailyPriceChange, type DailyPositionPoint } from "@/lib/position-change";
-import type { PortfolioHistoryMetrics, PortfolioSnapshot, CashFlowPerformanceInfo } from "@/lib/portfolio-history";
+import type { PortfolioHistoryMetrics, PortfolioSnapshot } from "@/lib/portfolio-history";
 import { shanghaiCalendarDay } from "@/lib/position-change";
 import { formatMarketPercentForTick } from "@/lib/price-format";
 import { buildTargetAprPlan, type PositionQuote } from "@/lib/position-quote";
@@ -972,14 +973,15 @@ export default function Home() {
   // empty/loading state explicit instead of conditionally removing the whole
   // statistics and positions sections.
   const emptyMetricValue = isEnglish ? "No data yet" : "等待查询";
-  const historyStart = portfolioHistory?.metrics.firstRecordedAt;
+  const historyStart = portfolioHistory?.metrics.cashFlow?.periods?.sinceStart?.from ?? portfolioHistory?.metrics.firstRecordedAt;
   const historyLatest = portfolioHistory?.metrics.latestRecordedAt;
   const yesterdayRecordedAt = portfolioHistory?.metrics.yesterdayRecordedAt;
   const firstDay = historyStart && Number.isFinite(Date.parse(historyStart))
     ? shanghaiCalendarDay(new Date(historyStart)) : null;
   const firstDayLabel = firstDay ? firstDay.slice(5).replace("-", "/") : null;
-  const historyReference = historyLatest
-    ? formatShanghaiReference(historyLatest, language) : null;
+  const performanceLatest=portfolioHistory?.metrics.cashFlow?.valuation?.performanceThrough??historyLatest;
+  const historyReference = performanceLatest
+    ? formatShanghaiReference(performanceLatest, language) : null;
   const historyHint = isEnglish
     ? "Investment P/L excludes reported deposits and withdrawals. Returns use linked Modified Dietz; unrealized P/L and rewards remain included. All timestamps are Beijing time."
     : "投资盈亏扣除官方记录入金、加回出金，包含未实现盈亏及奖励；收益率采用链式 Modified Dietz 估算。时间均为北京时间。";
@@ -1290,7 +1292,7 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
-        {portfolioHistory?.metrics.cashFlow && <CashFlowNote info={portfolioHistory.metrics.cashFlow} isEnglish={isEnglish}/>}
+        {portfolioHistory?.metrics.cashFlow && <CashFlowDetails info={portfolioHistory.metrics.cashFlow} isEnglish={isEnglish}/>}
         </CollapsibleCard>
         {data && !loading && !portfolioHistory && (
           <p role="status" className="ui-balance-notice">
@@ -1760,12 +1762,12 @@ function TargetAprMetric({
 }
 
 function formatSignedPercent(value: number | null | undefined, isEnglish: boolean): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return isEnglish ? "Collecting data" : "数据积累中";
+  if (typeof value !== "number" || !Number.isFinite(value)) return isEnglish ? "Unavailable" : "暂不可用";
   return `${value >= 0 ? "+" : ""}${(value * 100).toFixed(2)}%`;
 }
 
 function formatAnnualizedPercent(value: number | null | undefined, isEnglish: boolean): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return isEnglish ? "Collecting data" : "数据积累中";
+  if (typeof value !== "number" || !Number.isFinite(value)) return isEnglish ? "Unavailable" : "暂不可用";
   return `${(value * 100).toFixed(2)}%`;
 }
 
@@ -1776,11 +1778,11 @@ function formatHistoryChange(
   annualizedRate?: number | null,
 ): string {
   if (typeof balanceChange !== "number" || !Number.isFinite(balanceChange)) {
-    return isEnglish ? "Collecting data" : "数据积累中";
+    return isEnglish ? "Unavailable" : "暂不可用";
   }
   const percent = formatSignedPercent(rate, isEnglish);
   const amount = `${balanceChange >= 0 ? "+" : "-"}$${formatNumber(Math.abs(balanceChange))}`;
-  if (percent === "数据积累中" || percent === "Collecting data") return isEnglish?amount+" (return unavailable)":amount+"（收益率不可用）";
+  if (percent === "暂不可用" || percent === "Unavailable") return isEnglish?amount+" (return unavailable)":amount+"（收益率不可用）";
   if (typeof annualizedRate !== "number" || !Number.isFinite(annualizedRate)) {
     return isEnglish ? `${amount} (${percent})` : `${amount}（${percent}）`;
   }
@@ -1806,8 +1808,8 @@ function HistoryMetric({
   const [mainValue, annualizedValue] = value.split("\n");
   const isNegative = mainValue.startsWith("-");
   const isPending =
-    mainValue === "数据积累中" ||
-    mainValue === "Collecting data" ||
+    mainValue === "暂不可用" ||
+    mainValue === "Unavailable" ||
     mainValue === "等待查询" ||
     mainValue === "No data yet";
   return (
@@ -1835,18 +1837,4 @@ function HistoryMetric({
 // Summary Card sub-component for metrics overview
 // 看板统计卡片子组件
 
-function CashFlowNote({info,isEnglish}:{info:CashFlowPerformanceInfo;isEnglish:boolean}){
- const amount=(n:number|null)=>n===null?"—":"$"+formatNumber(n);
- return <div className="ui-risk-note">
-  {info.status!=="complete"&&<p role="status">{isEnglish?"Cash-flow history incomplete; unverified returns are hidden.":"资金流水不完整；未核实收益已隐藏。"}</p>}
-  <p>{isEnglish?"Since first snapshot":"自首个快照"} · {isEnglish?"Deposits":"入金"} {amount(info.depositsSinceStart)} · {isEnglish?"Withdrawals":"出金"} {amount(info.withdrawalsSinceStart)} · {isEnglish?"Net deposits":"净入金"} {amount(info.netDepositSinceStart)}</p>
-  {info.moneyWeightedAnnualizedSinceStart!==null&&<p>{isEnglish?"Money-weighted annualized (XIRR)":"资金加权年化（XIRR）"}: {formatAnnualizedPercent(info.moneyWeightedAnnualizedSinceStart,isEnglish)}</p>}
-  <p>{isEnglish?"Indexed activity only; not independently reconciled. Legacy snapshot timing may be unknown. Linked Modified Dietz is an estimate, not exact TWR.":"仅依据官方索引流水，尚未独立对账；旧快照的采集窗口可能未知。链式 Modified Dietz 为估算，非精确 TWR。"}</p>
-  {info.ledger&&<p>{isEnglish?"Durable ledger":"持久化账本"} {info.ledger.wallets}/{info.ledger.requested} · {isEnglish?"Official cross-check matched / mismatch / unavailable":"官方交叉核对：匹配 / 差异 / 不可用"} {info.ledger.matched}/{info.ledger.mismatch}/{info.ledger.unavailable}</p>}
-  {info.ledger&&(info.ledger.providerMissing??0)>0&&<p role="status">{isEnglish?"Official PnL has no usable cash-flow fields for ":"官方 PnL 未提供可用资金流水字段："}{info.ledger.providerMissing}/{info.ledger.requested}{isEnglish?" wallets. Indexed cash flows remain available where verified; official comparison is not a match.":" 个钱包。已验证索引流水仍可使用，但不代表官方对账通过。"}</p>}
-   {info.ledger&&info.ledger.mismatch>0&&<p role="status">{isEnglish?"Official sources disagree; affected return periods are withheld.":"官方两源资金流存在差异，相关收益区间暂不展示。"}</p>}
-  {info.legacySnapshotCount!==undefined&&<p>{isEnglish?"Legacy snapshots without collection window: ":"缺少采集窗口的历史快照："}{info.legacySnapshotCount}</p>}
-  {info.periods&&<p>{(["d7","d30"] as const).map(k=>info.periods?.[k]?k.slice(1)+"D: "+info.periods[k]!.elapsedDays.toFixed(2)+(isEnglish?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
-  {info.nav&&<p>{isEnglish?"Estimated net value (base 100)":"估算净值（基准100）"} {info.nav.points.at(-1)?.index.toFixed(3)} · {isEnglish?"Max observed drawdown":"最大观测回撤"} {(100*info.nav.maxDrawdown).toFixed(2)}%</p>}
- </div>;
-}
+

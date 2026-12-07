@@ -2,7 +2,7 @@ import "dotenv/config";
 import { appendFile } from "node:fs/promises";
 import { archiveCapturePhase } from "../lib/archive-capture-window";
 
-import { appendSnapshot } from "../lib/portfolio-history";
+import { appendSnapshot,mergePrimarySnapshot } from "../lib/portfolio-history";
 import { readPortfolioHistory, writePortfolioHistory } from "../lib/portfolio-history-file";
 import { readPortfolioHistoryFromCloudflare, readDailyPositionHistoryFromCloudflare } from "../lib/cloudflare-history-store";
 import { parsePortfolioAddresses } from "../lib/portfolio-addresses";
@@ -38,8 +38,12 @@ async function main(): Promise<void> {
         readPortfolioHistoryFromCloudflare(),
         readDailyPositionHistoryFromCloudflare(day),
       ]);
-      for (const snapshot of primaryHistory.snapshots) history = appendSnapshot(history, snapshot);
-      if (primaryDaily) daily = mergeDailyPositionHistory(daily, day, primaryDaily.wallets);
+      for (const snapshot of primaryHistory.snapshots) history = mergePrimarySnapshot(history, snapshot);
+      if (primaryDaily) {
+        // Mirror only the position rows that belong to the selected valuation.
+        const chosen=primaryDaily.wallets.filter(w=>history.snapshots.some(s=>s.address.toLowerCase()===w.address.toLowerCase()&&s.recordedAt===w.recordedAt));
+        daily = mergeDailyPositionHistory(daily, day, chosen);
+      }
       console.log("Cloudflare history sync: portfolio=" + primaryHistory.snapshots.length +
         ", dailyWallets=" + (primaryDaily?.wallets.length ?? 0));
     } catch (error) {

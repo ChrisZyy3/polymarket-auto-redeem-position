@@ -6,7 +6,7 @@ import { healthSummary, HEALTH_STALE_SECONDS } from "./health.mjs";
 import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-schedule.mjs";
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
-import { buildDailyHistoryCapture, validateDailyHistoryCapture } from "./history-snapshot.mjs";
+import { buildDailyHistoryCapture, validateDailyHistoryCapture, historyWindowValid, historyRepairAllowed, completedHistoryWallets } from "./history-snapshot.mjs";
 import {initializeLedgerSql,ledgerAuthorized,ledgerInstance,ledgerDoRoute,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
 
 // One configured wallet per Durable Object. Preserve the legacy address as a fallback.
@@ -40,6 +40,7 @@ export class WalletMonitor {
       ctx.blockConcurrencyWhile(async () => {
         ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, PRIMARY KEY(day,address))");
         ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS daily_portfolio_history_address_date ON daily_portfolio_history(address,day)");
+        ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS daily_portfolio_history_rejected (day TEXT NOT NULL, address TEXT NOT NULL, recorded_at TEXT NOT NULL, portfolio_json TEXT NOT NULL, positions_json TEXT NOT NULL, replaced_at TEXT NOT NULL, PRIMARY KEY(day,address,recorded_at))");
       initializeLedgerSql(ctx.storage.sql);
       });
     }
@@ -76,22 +77,42 @@ export class WalletMonitor {
       if(!/^\d{4}-\d{2}-\d{2}$/.test(day))
         return Response.json({ok:false,error:"Invalid Beijing day"},{status:400});
       const rows=this.ctx.storage.sql.exec(
-        "SELECT address,recorded_at FROM daily_portfolio_history WHERE day=? ORDER BY address",day
+        "SELECT address,recorded_at,portfolio_json FROM daily_portfolio_history WHERE day=? ORDER BY address",day
       ).toArray();
-      return Response.json({ok:true,date:day,wallets:rows});
+      const wallets=rows.map(row=>({address:row.address,recorded_at:row.recorded_at,eligible:historyWindowValid(JSON.parse(row.portfolio_json))}));
+      return Response.json({ok:true,date:day,wallets});
     }
     if(url.pathname==="/history-save" && request.method==="POST"){
       try{
         const body=await request.json();
         if(!validateDailyHistoryCapture(body) ||
+           !historyWindowValid(body?.portfolio) ||
            !walletAddresses(this.env).includes(String(body?.portfolio?.address||"").toLowerCase()))
           return Response.json({ok:false,error:"Invalid daily history capture"},{status:400});
         const existing=this.ctx.storage.sql.exec(
-          "SELECT recorded_at FROM daily_portfolio_history WHERE day=? AND address=?",
+          "SELECT recorded_at,portfolio_json,positions_json FROM daily_portfolio_history WHERE day=? AND address=?",
           body.day,body.portfolio.address
         ).toArray();
-        if(existing.length)
-          return Response.json({ok:true,stored:false,duplicate:true,recordedAt:existing[0].recorded_at});
+        if(existing.length){
+          const old=existing[0],previous=JSON.parse(old.portfolio_json);
+          if(historyWindowValid(previous))
+            return Response.json({ok:true,stored:false,duplicate:true,recordedAt:old.recorded_at});
+          const now=Date.now();
+          if(!historyRepairAllowed(previous,body.portfolio,body.day,now))
+            return Response.json({ok:true,stored:false,duplicate:false,reason:"invalid_repair"});
+          // Synchronous atomic transaction: archive both old payloads before
+          // switching the active same-day valuation and position baseline.
+          this.ctx.storage.transactionSync(()=>{
+            this.ctx.storage.sql.exec(
+              "INSERT INTO daily_portfolio_history_rejected(day,address,recorded_at,portfolio_json,positions_json,replaced_at) VALUES(?,?,?,?,?,?)",
+              body.day,body.portfolio.address,old.recorded_at,old.portfolio_json,old.positions_json,new Date(now).toISOString());
+            this.ctx.storage.sql.exec(
+              "UPDATE daily_portfolio_history SET recorded_at=?,portfolio_json=?,positions_json=? WHERE day=? AND address=?",
+              body.portfolio.recordedAt,JSON.stringify(body.portfolio),JSON.stringify(body.walletPositions),body.day,body.portfolio.address);
+          });
+          console.info("wallet_history_snapshot_repaired",JSON.stringify({day:body.day,wallet:walletLabel(body.portfolio.address),previousAt:old.recorded_at,recordedAt:body.portfolio.recordedAt}));
+          return Response.json({ok:true,stored:true,repaired:true});
+        }
         this.ctx.storage.sql.exec(
           "INSERT INTO daily_portfolio_history(day,address,recorded_at,portfolio_json,positions_json) VALUES(?,?,?,?,?)",
           body.day,body.portfolio.address,body.portfolio.recordedAt,
@@ -292,7 +313,7 @@ export class WalletMonitor {
     // Each wallet has its own DO and checkpoint; overlapping invocations coalesce.
     if (!this.running) {
       this.running = poll(this.ctx.storage, this.env, fetch, undefined, wallet,
-        {dailyPending:url.searchParams.get("dailyPending")==="true"})
+        {dailyPending:url.searchParams.get("dailyPending")==="true",historyPending:url.searchParams.get("historyPending")==="true"})
         .finally(() => { this.running = null; });
     }
     try {
@@ -345,7 +366,7 @@ export function orderWalletPolls(wallets, health, tickMs=Date.now()) {
 }
 async function runAll(env, route, tickMs=Date.now()) {
   const wallets = walletAddresses(env);
-  let dailyPending=false;
+  let dailyPending=false,historyPending=new Set();
   if(route==="poll"&&eventDrivenEnabled(env)&&String(env.DAILY_REPORT_ENABLED??"true")==="true"&&digestWindow(tickMs)){
     // Only local coordinator state; no upstream call. A missing state permits
     // catch-up, while an already queued daily report stops scheduled refreshes.
@@ -355,11 +376,18 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(r.ok){const s=await r.json();dailyPending=!(typeof s.date==="string"&&s.date>=digestDate(tickMs));}
     }catch{}
   }
+  if(route==="poll"&&eventDrivenEnabled(env)&&digestWindow(tickMs)&&(new Date(tickMs).getUTCHours()<2||new Date(tickMs).getUTCMinutes()%15===0)){
+    try{
+      const r=await env.MONITOR.get(env.MONITOR.idFromName("_system_portfolio_history_v1")).fetch("https://internal/history-status?date="+digestDate(tickMs));
+      if(r.ok){const s=await r.json(),saved=completedHistoryWallets(s.wallets);historyPending=new Set(wallets.filter(w=>!saved.has(w)));}
+    }catch{/* existing scheduled path retries status */}
+  }
   const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
         "https://internal/" + requestedRoute + "?wallet=" + wallet +
-          (requestedRoute==="poll"&&dailyPending?"&dailyPending=true":""),
+          (requestedRoute==="poll"&&dailyPending?"&dailyPending=true":"")+
+          (requestedRoute==="poll"&&historyPending.has(wallet)?"&historyPending=true":""),
         { method: ["status","health","auto-sell-plans"].includes(requestedRoute) ? "GET" : "POST" }
       );
       const body = await response.json();
@@ -382,6 +410,12 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(index>0)await new Promise(resolve=>setTimeout(resolve,300+
         Math.floor(Math.random()*450)));
       results.push(await runWallet(wallet));
+      // Capture a pending wallet immediately after its own poll rather than
+      // waiting for every other wallet and notification/health work.
+      if(historyPending.has(wallet)){
+        try{await runDailyHistorySnapshot(env,fetch,tickMs,Date.now(),{onlyWallet:wallet});}
+        catch{console.error("wallet_history_inline_deferred");}
+      }
     }
   } else results=await Promise.all(wallets.map(wallet=>runWallet(wallet)));
   return {ok:results.every(r=>r.ok),wallets:results};
@@ -427,7 +461,7 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
   return r.json();
 }
 
-export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance,clock=Date.now}={}){
+export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance,clock=Date.now,onlyWallet=null}={}){
   if(!eventDrivenEnabled(env))return {skipped:"hybrid_reader_disabled"};
   if(!digestWindow(ms)||digestDate(ms)!==digestDate(observedAtMs))return {skipped:"outside_window"};
   const day=digestDate(observedAtMs),now=Math.floor(observedAtMs/1000);
@@ -438,23 +472,29 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
     return response.json();
   };
   const initial=await readStatus();
-  const saved=new Set((initial.wallets||[]).map(row=>String(row.address).toLowerCase()));
+  const saved=completedHistoryWallets(initial.wallets);
   const wasComplete=walletAddresses(env).every(wallet=>saved.has(wallet));
   let stored=0,deferred=0;
   for(const wallet of walletAddresses(env)){
-    if(saved.has(wallet))continue;
+    if(saved.has(wallet)||(onlyWallet&&wallet!==onlyWallet))continue;
     try{
       const response=await instance(env,wallet).fetch("https://internal/history-snapshot?wallet="+wallet,{method:"GET"});
       if(!response.ok)throw Error("Wallet history snapshot unavailable");
       const row=await response.json();
       const checked=Number(row.lastSuccessAt);
       if(row.ok!==true||row.positionRefreshNeededAt||!row.snapshot||
-         !Number.isFinite(checked)||checked<=0||checked>now+60||now-checked>20*60||
+         !Number.isFinite(checked)||checked<=0||checked>now||observedAtMs-checked*1000>20*60*1000||
          digestDate(checked*1000)!==day||Number(row.snapshot.checkedAt)!==checked){
         deferred++;continue;
       }
+      const balanceStarted=clock();
       const balance=await balanceReader(fetcher,wallet);
-      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,clock());
+      const finished=clock();
+      if(!Number.isFinite(finished)||finished<checked*1000){deferred++;continue;}
+      console.info("wallet_history_capture_timing",JSON.stringify({day,wallet:walletLabel(wallet),
+        positionAgeBeforeBalanceMs:Math.max(0,balanceStarted-checked*1000),
+        balanceReadMs:Math.max(0,finished-balanceStarted),captureWindowMs:finished-checked*1000}));
+      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,finished);
       const responseSave=await coordinator.fetch("https://internal/history-save",{
         method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(capture)
       });
@@ -471,10 +511,10 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
     }
   }
   const final=await readStatus();
-  const complete=walletAddresses(env).every(wallet=>
-    (final.wallets||[]).some(row=>String(row.address).toLowerCase()===wallet));
+  const completed=completedHistoryWallets(final.wallets);
+  const complete=walletAddresses(env).every(wallet=>completed.has(wallet));
   if(stored||(complete&&!wasComplete))console.info("wallet_history_snapshot",JSON.stringify({
-    day,stored,complete,deferred,coverage:(final.wallets||[]).length
+    day,stored,complete,deferred,coverage:completed.size
   }));
   return {day,stored,complete,deferred};
 }
