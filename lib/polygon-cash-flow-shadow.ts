@@ -16,6 +16,20 @@ export function walletTopic(address:string){
  if(!ADDRESS.test(address))throw Error("Invalid wallet");
  return "0x"+"0".repeat(24)+address.slice(2);
 }
+/** A receipt's block must match the canonical finalized chain and the indexed
+ * observation second. Timing disagreement is evidence unavailable, not an
+ * inferred deposit/withdrawal discrepancy. */
+export function canonicalReceiptBlock(receipt:unknown,block:unknown,flows:CashFlow[],finalized:bigint):boolean{
+ if(!object(receipt)||!object(block)||!HASH.test(String(block.hash))||block.hash!==receipt.blockHash||block.number!==receipt.blockNumber)return false;
+ const n=uint(block.number),t=uint(block.timestamp);
+ if(n===null||n>finalized||t===null||t>BigInt(Math.floor(Number.MAX_SAFE_INTEGER/1000))||!flows.length)return false;
+ return flows.every(f=>Number.isSafeInteger(f.timestamp)&&f.timestamp===Number(t)*1000);
+}
+export function sampleAcross<T>(rows:T[],limit:number):T[]{
+ if(!Number.isSafeInteger(limit)||limit<2)throw Error("Invalid sample cap");
+ if(rows.length<=limit)return rows.slice();
+ return Array.from({length:limit},(_,i)=>rows[Math.floor(i*(rows.length-1)/(limit-1))]);
+}
 export function receiptEvidence(address:string,hash:string,flows:CashFlow[],receipt:unknown,finalizedBlock:bigint):ReceiptEvidence{
  if(!ADDRESS.test(address)||!HASH.test(hash)||!flows.length||!object(receipt)||receipt.transactionHash!==hash||receipt.status!=="0x1"||!Array.isArray(receipt.logs)||!HASH.test(String(receipt.blockHash)))return "unavailable";
  const block=uint(receipt.blockNumber);
@@ -34,7 +48,7 @@ export function receiptEvidence(address:string,hash:string,flows:CashFlow[],rece
   if(!Array.isArray(l.topics))return "unavailable";
   if(l.topics[0]!==TRANSFER)continue;
   if(l.topics.length!==3||!WORD.test(String(l.topics[1]))||!WORD.test(String(l.topics[2]))||!WORD.test(String(l.data))||
-    l.removed===true||l.transactionHash!==hash||l.blockHash!==receipt.blockHash||uint(l.logIndex)===null||seen.has(String(l.logIndex)))return "unavailable";
+    l.removed!==false||l.transactionHash!==hash||l.blockHash!==receipt.blockHash||l.blockNumber!==receipt.blockNumber||uint(l.logIndex)===null||seen.has(String(l.logIndex)))return "unavailable";
   seen.add(String(l.logIndex));
   const from=l.topics[1]===topic,to=l.topics[2]===topic;
   if(from===to)continue;
@@ -43,12 +57,12 @@ export function receiptEvidence(address:string,hash:string,flows:CashFlow[],rece
  return legs>0&&observed===expected?"amount_corroborated":"amount_not_corroborated";
 }
 export function scanTransactionHashes(logs:unknown,address:string,from:bigint,to:bigint):Set<string>{
- if(!Array.isArray(logs)||logs.length>2000)throw Error("Invalid or capped logs");
+ if(!Array.isArray(logs)||logs.length>=2000)throw Error("Invalid or capped logs");
  const hashes=new Set<string>(),topic=walletTopic(address);
  for(const l of logs){
   if(!object(l)||String(l.address).toLowerCase()!==PUSD||!Array.isArray(l.topics)||l.topics.length!==3||l.topics[0]!==TRANSFER||
     !WORD.test(String(l.topics[1]))||!WORD.test(String(l.topics[2]))||!WORD.test(String(l.data))||
-    (l.topics[1]!==topic&&l.topics[2]!==topic)||!HASH.test(String(l.transactionHash))||!HASH.test(String(l.blockHash))||uint(l.logIndex)===null||l.removed===true)throw Error("Invalid transfer log");
+    (l.topics[1]!==topic&&l.topics[2]!==topic)||!HASH.test(String(l.transactionHash))||!HASH.test(String(l.blockHash))||uint(l.logIndex)===null||l.removed!==false)throw Error("Invalid transfer log");
   const b=uint(l.blockNumber);if(b===null||b<from||b>to)throw Error("Out of range log");
   hashes.add(String(l.transactionHash));
  }

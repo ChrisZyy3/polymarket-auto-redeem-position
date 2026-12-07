@@ -4,6 +4,7 @@ on:
     paths:
       - "lib/polygon-cash-flow-shadow.ts"
       - "scripts/probe-polygon-cash-flow.ts"
+      - "tests/polygon-cash-flow-shadow.test.ts"
       - ".github/workflows/polygon-cash-flow-shadow.yml"
 permissions:
   contents: read

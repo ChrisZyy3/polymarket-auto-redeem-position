@@ -1,55 +1,108 @@
-// Manual/CI shadow probe only. No keys, no production writes, no amounts in logs.
-import {readFile} from "node:fs/promises";
+// PR-only bounded feasibility check. No credentials, amounts or tx hashes in logs.
+// Never call a successful sampled window a complete historical reconciliation.
 import {config} from "../lib/config";
+import {trackedPortfolioAccounts} from "../lib/tracked-accounts";
 import {fetchCashFlowCoverage,type CashFlow} from "../lib/cash-flow";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes} from "../lib/polygon-cash-flow-shadow";
-const history=JSON.parse(await readFile(new URL("../data/portfolio-history.json",import.meta.url),"utf8"));
-const addresses=[...new Set<string>(history.snapshots.slice().reverse().map((s:{address:string})=>s.address.toLowerCase()))].slice(0,3);
-if(addresses.length!==3||addresses.some(a=>!/^0x[0-9a-f]{40}$/.test(a)))throw Error("Expected three history wallets");
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes,canonicalReceiptBlock,sampleAcross} from "../lib/polygon-cash-flow-shadow";
+const addresses=trackedPortfolioAccounts("").map(a=>a.toLowerCase());
+if(addresses.length!==3||new Set(addresses).size!==3||addresses.some(a=>!/^0x[0-9a-f]{40}$/.test(a)))throw Error("Expected three tracked wallets");
 let calls=0;
+const deadline=Date.now()+150000, budget=150;
 async function rpc(method:string,params:unknown[]){
- if(++calls>60)throw Error("RPC request budget");
- const response=await fetch(config.polygonRpcUrl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:calls,method,params}),signal:AbortSignal.timeout(6000),redirect:"error"});
+ const remaining=deadline-Date.now();
+ if(calls>=budget||remaining<=0)throw Error("RPC budget exhausted");
+ const id=++calls;
+ const response=await fetch(config.polygonRpcUrl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id,method,params}),signal:AbortSignal.timeout(Math.min(6000,remaining)),redirect:"error"});
  if(!response.ok)throw Error("RPC HTTP "+response.status);
  const j=await response.json();
- if(j.error||!("result" in j))throw Error("RPC response unavailable");
+ if(j.jsonrpc!=="2.0"||j.id!==id||j.error||!("result" in j))throw Error("RPC response unavailable");
  return j.result;
 }
 const hex=(n:bigint)=>"0x"+n.toString(16);
+const quantity=(v:unknown)=>typeof v==="string"&&/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(v)?BigInt(v):null;
+type Block={number:string;timestamp:string;hash:string};
+const blocks=new Map<string,Block>();
+function validBlock(v:unknown):v is Block{
+ if(!v||typeof v!=="object")return false;
+ const b=v as Block;
+ return quantity(b.number)!==null&&quantity(b.timestamp)!==null&&/^0x[0-9a-f]{64}$/.test(b.hash);
+}
+async function readBlock(n:bigint):Promise<Block>{
+ const key=hex(n),hit=blocks.get(key);if(hit)return hit;
+ const b=await rpc("eth_getBlockByNumber",[key,false]);
+ if(!validBlock(b)||b.number!==key)throw Error("Block unavailable");
+ blocks.set(key,b);return b;
+}
 if(await rpc("eth_chainId",[])!=="0x89")throw Error("Unexpected RPC network");
-if(await rpc("eth_call",[{to:PUSD,data:"0x313ce567"},"latest"])!=="0x"+"0".repeat(63)+"6")throw Error("Unexpected collateral decimals");
 const finalized=await rpc("eth_getBlockByNumber",["finalized",false]);
-if(!finalized||!/^0x[0-9a-f]+$/.test(finalized.number)||!/^0x[0-9a-f]+$/.test(finalized.timestamp))throw Error("Finalized block unavailable");
-const endBlock=BigInt(finalized.number),startBlock=endBlock-299n;
-const start=await rpc("eth_getBlockByNumber",[hex(startBlock),false]);
-if(!start||!/^0x[0-9a-f]+$/.test(start.timestamp))throw Error("Scan start unavailable");
-const endMs=Number(BigInt(finalized.timestamp))*1000,startMs=Number(BigInt(start.timestamp))*1000;
+if(!validBlock(finalized))throw Error("Finalized block unavailable");
+const endBlock=BigInt(finalized.number),endMs=Number(BigInt(finalized.timestamp))*1000;
+blocks.set(finalized.number,finalized);
+if(await rpc("eth_call",[{to:PUSD,data:"0x313ce567"},finalized.number])!=="0x"+"0".repeat(63)+"6")throw Error("Unexpected collateral decimals");
+// Independently chosen, separated block windows; offsets are block counts,
+// not an assertion about exact days. Scan actual timestamps reported below.
+const independentEnds=[endBlock,endBlock-57600n,endBlock-403200n];
+const historyStart=endMs-90*86400000;
+let incomplete=false;
 for(const [i,address] of addresses.entries()){
- const result={wallet:i+1,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,scanBlocks:300,scanTransactions:0,scanIndexed:0,scanUnclassified:0,scanComplete:false,classification:"not_verified"};
+ const result={wallet:i+1,indexedDays:90,indexedReadComplete:false,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,canonicalTimeUnavailable:0,scanWindows:0,scanFailures:0,scanTransactions:0,scanIndexed:0,scanUnclassified:0,targetHashes:0,targetHashesFound:0,classification:"not_verified"};
+ const groups=new Map<string,CashFlow[]>(),targetBlocks=new Map<string,bigint>();
  try{
-  const recent=await fetchCashFlowCoverage(address,endMs-7*86400000,endMs,undefined,12000);
-  const groups=new Map<string,CashFlow[]>();
+  const recent=await fetchCashFlowCoverage(address,historyStart,endMs,undefined,12000);
   for(const f of recent.flows){const g=groups.get(f.transactionHash)??[];g.push(f);groups.set(f.transactionHash,g);}
+  result.indexedReadComplete=true;
   result.indexedTransactions=groups.size;
-  for(const [hash,rows] of [...groups].slice(-8)){
+  const sampled=sampleAcross([...groups],12);
+  for(const [hash,rows] of sampled){
    result.sampled++;
    let status="unavailable";
-   try{status=receiptEvidence(address,hash,rows,await rpc("eth_getTransactionReceipt",[hash]),endBlock);}catch{}
+   try{
+    const receipt=await rpc("eth_getTransactionReceipt",[hash]);
+    const n=quantity(receipt?.blockNumber);
+    if(n!==null&&n<=endBlock&&canonicalReceiptBlock(receipt,await readBlock(n),rows,endBlock)){
+     status=receiptEvidence(address,hash,rows,receipt,endBlock);
+     if(status==="amount_corroborated")targetBlocks.set(hash,n);
+    }else result.canonicalTimeUnavailable++;
+   }catch{}
    if(status==="amount_corroborated")result.amountCorroborated++;
    else if(status==="amount_not_corroborated")result.amountNotCorroborated++;
    else result.unavailable++;
   }
-  const common={address:PUSD,fromBlock:hex(startBlock),toBlock:hex(endBlock)};
-  const topic=walletTopic(address),hashes=new Set<string>();
-  for(const topics of [[TRANSFER,topic],[TRANSFER,null,topic]]){
-   const logs=await rpc("eth_getLogs",[{...common,topics}]);
-   for(const h of scanTransactionHashes(logs,address,startBlock,endBlock))hashes.add(h);
-  }
-  result.scanTransactions=hashes.size;
+ }catch{incomplete=true;console.log(JSON.stringify({wallet:i+1,probeError:"indexed_read_unavailable"}));}
+ const target=sampleAcross([...targetBlocks],2);
+ result.targetHashes=target.length;
+ const windows=new Map<string,{from:bigint;to:bigint;kind:"independent"|"target"}>();
+ for(const to of independentEnds)windows.set(String(to-299n)+":"+to,{from:to-299n,to,kind:"independent"});
+ for(const [,n] of target){
+  const from=n>149n?n-149n:0n,to=n+150n>endBlock?endBlock:n+150n;
+  windows.set(String(from)+":"+to,{from,to,kind:"target"});
+ }
+ const hashes=new Set<string>();
+ for(const w of windows.values()){
+  try{
+   const [a,b]=[await readBlock(w.from),await readBlock(w.to)];
+   const startMs=Number(BigInt(a.timestamp))*1000,stopMs=Number(BigInt(b.timestamp))*1000;
+   if(startMs>stopMs||stopMs>endMs)throw Error("Scan time invalid");
+   const common={address:PUSD,fromBlock:hex(w.from),toBlock:hex(w.to)},topic=walletTopic(address),local=new Set<string>();
+   for(const topics of [[TRANSFER,topic],[TRANSFER,null,topic]]){
+    const logs=await rpc("eth_getLogs",[{...common,topics}]);
+    for(const h of scanTransactionHashes(logs,address,w.from,w.to))local.add(h);
+   }
+   result.scanWindows++;
+   for(const h of local)hashes.add(h);
+   console.log(JSON.stringify({wallet:i+1,window:w.kind,from:new Date(startMs).toISOString(),to:new Date(stopMs).toISOString(),blocks:Number(w.to-w.from+1n),transactions:local.size}));
+  }catch{result.scanFailures++;incomplete=true;}
+ }
+ result.scanTransactions=hashes.size;
+ // "Unclassified" explicitly includes trades, rewards and conversions; it is
+ // not an estimate of missing capital flow. Do not classify when read failed.
+ if(result.indexedReadComplete){
   result.scanIndexed=[...hashes].filter(h=>groups.has(h)).length;
   result.scanUnclassified=result.scanTransactions-result.scanIndexed;
-  result.scanComplete=true;
- }catch(e){console.log(JSON.stringify({wallet:i+1,probeError:e instanceof Error&&/^RPC HTTP [0-9]+$/.test(e.message)?e.message:"read_or_validation_unavailable"}));}
+ }
+ result.targetHashesFound=target.filter(([h])=>hashes.has(h)).length;
+ if(result.targetHashesFound!==result.targetHashes||result.unavailable>0||result.amountNotCorroborated>0)incomplete=true;
  console.log(JSON.stringify(result));
 }
-console.log(JSON.stringify({rpcCalls:calls,scanSeconds:(endMs-startMs)/1000,scope:"bounded_shadow_only"}));
+console.log(JSON.stringify({rpcCalls:calls,scope:"bounded_shadow_only",incomplete}));
+if(incomplete)process.exitCode=1;

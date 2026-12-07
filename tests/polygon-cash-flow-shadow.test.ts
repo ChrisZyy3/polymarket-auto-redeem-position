@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross} from "../lib/polygon-cash-flow-shadow";
 import type {CashFlow} from "../lib/cash-flow";
 const a="0x"+"1".repeat(40),b="0x"+"2".repeat(40),h="0x"+"a".repeat(64),bh="0x"+"b".repeat(64);
 const word=(n:bigint)=>"0x"+n.toString(16).padStart(64,"0");
@@ -24,4 +24,16 @@ test("bounded independent transfer scan deduplicates hashes and rejects invalid 
  assert.throws(()=>scanTransactionHashes([log()],a,17n,18n),/Out of range/);
  assert.throws(()=>scanTransactionHashes([log(b,b)],a,15n,17n),/Invalid transfer/);
  assert.throws(()=>scanTransactionHashes([{...log(),removed:true}],a,15n,17n),/Invalid transfer/);
+});
+
+test("sample covers oldest and latest evidence; canonical block validates exact observation time",()=>{
+ assert.deepEqual(sampleAcross([0,1,2,3,4,5,6,7,8,9],4),[0,3,6,9]);
+ assert.deepEqual(sampleAcross([1],2),[1]);
+ const b={number:"0x10",hash:bh,timestamp:"0x64"},r=receipt([log()]),f={...row,timestamp:100000};
+ assert.equal(canonicalReceiptBlock(r,b,[f],16n),true);
+ assert.equal(canonicalReceiptBlock(r,{...b,hash:h},[f],16n),false);
+ assert.equal(canonicalReceiptBlock(r,b,[row],16n),false);
+ assert.equal(canonicalReceiptBlock(r,b,[f],15n),false);
+ assert.equal(receiptEvidence(a,h,[row],receipt([{...log(),blockNumber:"0x11"}]),16n),"unavailable");
+ assert.throws(()=>scanTransactionHashes(Array.from({length:2000},()=>log()),a,15n,17n),/capped/);
 });
