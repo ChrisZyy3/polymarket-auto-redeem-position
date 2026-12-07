@@ -89,7 +89,7 @@ export function historyWindowValid(portfolio){
  if(!portfolio||!Number.isFinite(Date.parse(portfolio.recordedAt)))return false;
  if(!Object.hasOwn(portfolio,"captureWindow"))return true;
  const a=Date.parse(portfolio.captureWindow?.startedAt),b=Date.parse(portfolio.captureWindow?.endedAt);
- return Number.isFinite(a)&&Number.isFinite(b)&&a===Date.parse(portfolio.recordedAt)&&b>=a&&b-a<=120000&&dayAt(a)===dayAt(b);
+ return Number.isFinite(a)&&Number.isFinite(b)&&a===Date.parse(portfolio.recordedAt)&&b>=a&&dayAt(a)===dayAt(b);
 }
 export function historyRepairAllowed(previous,next,day,now){
  if(!previous||!next||!Object.hasOwn(previous,"captureWindow")||historyWindowValid(previous)||

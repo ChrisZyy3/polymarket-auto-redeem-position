@@ -1,7 +1,8 @@
-import {calculateHistoryMetrics,valuationWindowValid,type PortfolioSnapshot,type PortfolioHistoryMetrics} from "./portfolio-history";
+import {calculateHistoryMetrics,valuationWindowValid,valuationWindowNeedsActivityCheck,type PortfolioSnapshot,type PortfolioHistoryMetrics} from "./portfolio-history";
 import {shanghaiCalendarDay} from "./position-change";
 import {type CashFlowCoverage,type CashFlow} from "./cash-flow";
 import {readLedgerCashFlowCoverage} from "./cash-flow-ledger-client";
+import {readValuationActivity,valuationActivityKey,type WindowActivityEvidence,type WindowActivityStatus} from "./valuation-activity";
 const DAY=86400000, at=(s:PortfolioSnapshot)=>Date.parse(s.recordedAt);
 const day=(s:PortfolioSnapshot)=>shanghaiCalendarDay(new Date(s.recordedAt));
 const signed=(f:CashFlow)=>f.type==="DEPOSIT"?f.amount:-f.amount;
@@ -21,14 +22,15 @@ export function pairInternalTransfers(flows:CashFlow[]):Map<string,CashFlow>{
 }
 const windowEnd=(s:PortfolioSnapshot)=>Object.hasOwn(s,"captureWindow")?Date.parse(s.captureWindow?.endedAt??""):at(s);
 const windowValid=valuationWindowValid;
+const activityEligible=(s:PortfolioSnapshot,evidence:WindowActivityEvidence)=>!valuationWindowNeedsActivityCheck(s)||evidence.get(valuationActivityKey(s))==="clear";
 function boundaryAmbiguous(s:PortfolioSnapshot,flows:CashFlow[]){
  const a=Math.floor(at(s)/1000)*1000,b=Math.floor(windowEnd(s)/1000)*1000;
  return flows.some(f=>f.timestamp>=a&&f.timestamp<=b);
 }
-export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:CashFlowCoverage|undefined){
+export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:CashFlowCoverage|undefined,evidence:WindowActivityEvidence=new Map()){
  const a=at(start),b=at(end);
  if(!c||c.address!==start.address.toLowerCase()||c.address!==end.address.toLowerCase()||
-   !Number.isFinite(a)||!Number.isFinite(b)||b<=a||!windowValid(start)||!windowValid(end)||c.start>a||c.end<windowEnd(end))return null;
+   !Number.isFinite(a)||!Number.isFinite(b)||b<=a||!windowValid(start)||!windowValid(end)||!activityEligible(start,evidence)||!activityEligible(end,evidence)||c.start>a||c.end<windowEnd(end))return null;
  // Second-resolution timestamps cannot establish order relative to a
  // subsecond snapshot in the same second. Suppress ambiguous windows.
  if(boundaryAmbiguous(start,c.flows)||boundaryAmbiguous(end,c.flows))return null;
@@ -57,7 +59,7 @@ export function moneyWeightedAnnualized(start:PortfolioSnapshot,end:PortfolioSna
   if(Math.sign(f)===Math.sign(fl)){lo=mid;fl=f;}else hi=mid;}
  const result=Math.expm1((lo+hi)/2);return Number.isFinite(result)?result:null;
 }
-export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],coverages:CashFlowCoverage[],now=new Date()):PortfolioHistoryMetrics{
+export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],coverages:CashFlowCoverage[],now=new Date(),evidence:WindowActivityEvidence=new Map()):PortfolioHistoryMetrics{
  const allOrdered=snapshots.filter(s=>Number.isFinite(at(s))&&Number.isFinite(s.totalBalance)&&s.totalBalance>=0&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
  const raw=calculateHistoryMetrics(allOrdered,now);
  const accounts=[...new Set(addresses.map(a=>a.toLowerCase()))],byDay=new Map<string,PortfolioSnapshot>();
@@ -66,11 +68,18 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
  // observations stay in the asset chart but cannot act as return endpoints.
  const ordered=allOrdered.filter(s=>accounts.length>0&&accounts.every(address=>{
   const row=byDay.get(address+":"+day(s));
-  return !!row&&windowValid(row)&&windowEnd(row)<=now.getTime();
+  return !!row&&windowValid(row)&&windowEnd(row)<=now.getTime()&&activityEligible(row,evidence);
  }));
  const first=ordered[0],latest=ordered.at(-1),rawLatest=allOrdered.at(-1);
+ const longDays=allOrdered.filter(s=>accounts.some(address=>{
+  const row=byDay.get(address+":"+day(s));return !!row&&valuationWindowNeedsActivityCheck(row);
+ }));
+ const checkedDays=longDays.filter(s=>accounts.every(address=>{
+  const row=byDay.get(address+":"+day(s));return !!row&&activityEligible(row,evidence);
+ }));
  const valuation={latestSnapshotAt:rawLatest?.recordedAt??null,performanceThrough:latest?.recordedAt??null,
-  excludedDays:allOrdered.length-ordered.length,latestRejected:!!rawLatest&&rawLatest!==latest};
+  excludedDays:allOrdered.length-ordered.length,latestRejected:!!rawLatest&&rawLatest!==latest,
+  longWindowDays:longDays.length,activityCheckedDays:checkedDays.length,activityUncertainDays:longDays.length-checkedDays.length};
  const coverageFor=(address:string,a:PortfolioSnapshot,b:PortfolioSnapshot)=>coverages.find(c=>c.address===address&&c.start<=at(a)&&c.end>=windowEnd(b));
  const uniqueFlows=[...new Map(coverages.flatMap(c=>c.flows).filter(f=>accounts.includes(f.address.toLowerCase())).map(f=>[flowKey(f),f])).values()];
  const pairs=pairInternalTransfers(uniqueFlows);
@@ -87,7 +96,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
    for(const address of accounts){
     const a=byDay.get(address+":"+day(rows[i-1])),b=byDay.get(address+":"+day(rows[i]));
     if(!a||!b)return missing();
-    const s=dietzSegment(a,b,coverageFor(address,a,b));if(!s)return missing();
+    const s=dietzSegment(a,b,coverageFor(address,a,b),evidence);if(!s)return missing();
     stepPnl+=s.pnl;capital+=s.capital;deposits+=s.deposits;withdrawals+=s.withdrawals;flows.push(...s.flows);stepFlows.push(...s.flows);
     for(const f of s.flows)weights.set(flowKey(f),signed(f)*(at(b)-f.timestamp)/(at(b)-at(a)));
    }
@@ -131,7 +140,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
    netDepositSinceStart:all.deposits!==null&&all.withdrawals!==null?all.deposits-all.withdrawals:null,
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
 }
-export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],now=new Date(),read=readLedgerCashFlowCoverage):Promise<PortfolioHistoryMetrics>{
+export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],now=new Date(),read=readLedgerCashFlowCoverage,readActivity=readValuationActivity):Promise<PortfolioHistoryMetrics>{
  const coverages:CashFlowCoverage[]=[],deadline=Date.now()+12000;
  const valid=snapshots.filter(s=>Number.isFinite(at(s))&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
  if(valid.length>=2){
@@ -157,5 +166,14 @@ export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],w
    }
   }
  }
- return adjustedHistoryMetrics(snapshots,walletSnapshots,addresses,coverages,now);
+ // Rare extended windows only: latest first, at most six checks, a shared
+ // four-second additional budget. No extra activity requests for normal days.
+ const evidence=new Map<string,WindowActivityStatus>(),activityDeadline=Date.now()+4000;
+ const wanted=new Set(addresses.map(a=>a.toLowerCase()));
+ const slow=walletSnapshots.filter(s=>wanted.has(s.address.toLowerCase())&&at(s)<=now.getTime()&&valuationWindowNeedsActivityCheck(s)).sort((a,b)=>at(b)-at(a));
+ for(const row of slow.slice(0,6)){
+  const remaining=activityDeadline-Date.now();if(remaining<=0)break;
+  try{evidence.set(valuationActivityKey(row),await readActivity(row,Math.min(2500,remaining)));}catch{/* uncertain remains unavailable */}
+ }
+ return adjustedHistoryMetrics(snapshots,walletSnapshots,addresses,coverages,now,evidence);
 }

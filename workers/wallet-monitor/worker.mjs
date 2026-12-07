@@ -410,6 +410,12 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(index>0)await new Promise(resolve=>setTimeout(resolve,300+
         Math.floor(Math.random()*450)));
       results.push(await runWallet(wallet));
+      // Capture a pending wallet immediately after its own poll rather than
+      // waiting for every other wallet and notification/health work.
+      if(historyPending.has(wallet)){
+        try{await runDailyHistorySnapshot(env,fetch,tickMs,Date.now(),{onlyWallet:wallet});}
+        catch{console.error("wallet_history_inline_deferred");}
+      }
     }
   } else results=await Promise.all(wallets.map(wallet=>runWallet(wallet)));
   return {ok:results.every(r=>r.ok),wallets:results};
@@ -455,7 +461,7 @@ export async function coordinateMonitorHealth(env, pollResult, tickMs=Date.now()
   return r.json();
 }
 
-export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance,clock=Date.now}={}){
+export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),observedAtMs=ms,{balanceReader=walletPusdBalance,clock=Date.now,onlyWallet=null}={}){
   if(!eventDrivenEnabled(env))return {skipped:"hybrid_reader_disabled"};
   if(!digestWindow(ms)||digestDate(ms)!==digestDate(observedAtMs))return {skipped:"outside_window"};
   const day=digestDate(observedAtMs),now=Math.floor(observedAtMs/1000);
@@ -470,20 +476,24 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
   const wasComplete=walletAddresses(env).every(wallet=>saved.has(wallet));
   let stored=0,deferred=0;
   for(const wallet of walletAddresses(env)){
-    if(saved.has(wallet))continue;
+    if(saved.has(wallet)||(onlyWallet&&wallet!==onlyWallet))continue;
     try{
       const response=await instance(env,wallet).fetch("https://internal/history-snapshot?wallet="+wallet,{method:"GET"});
       if(!response.ok)throw Error("Wallet history snapshot unavailable");
       const row=await response.json();
       const checked=Number(row.lastSuccessAt);
       if(row.ok!==true||row.positionRefreshNeededAt||!row.snapshot||
-         !Number.isFinite(checked)||checked<=0||checked>now||observedAtMs-checked*1000>120000||
+         !Number.isFinite(checked)||checked<=0||checked>now||observedAtMs-checked*1000>20*60*1000||
          digestDate(checked*1000)!==day||Number(row.snapshot.checkedAt)!==checked){
         deferred++;continue;
       }
+      const balanceStarted=clock();
       const balance=await balanceReader(fetcher,wallet);
       const finished=clock();
-      if(!Number.isFinite(finished)||finished<checked*1000||finished-checked*1000>120000){deferred++;continue;}
+      if(!Number.isFinite(finished)||finished<checked*1000){deferred++;continue;}
+      console.info("wallet_history_capture_timing",JSON.stringify({day,wallet:walletLabel(wallet),
+        positionAgeBeforeBalanceMs:Math.max(0,balanceStarted-checked*1000),
+        balanceReadMs:Math.max(0,finished-balanceStarted),captureWindowMs:finished-checked*1000}));
       const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,finished);
       const responseSave=await coordinator.fetch("https://internal/history-save",{
         method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(capture)

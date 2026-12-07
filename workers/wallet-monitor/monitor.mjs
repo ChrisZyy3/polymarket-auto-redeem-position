@@ -586,6 +586,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     state.audit.lastPollAccepted = 0;
   }
   let positions;
+  const positionReadStarted=Date.now();
   if(useV2){
     // Shared across all wallets and acquired once per expensive positions call.
     // A 429 without Retry-After still opens a durable exponential circuit.
@@ -614,6 +615,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       user, sizeThreshold: "0", includeArchived: "true", sortBy: "TOKENS", sortDirection: "DESC"
     }, 10000);
   }
+  auditLog("wallet_positions_read_timing",user,{at:now,durationMs:Math.max(0,Date.now()-positionReadStarted)});
   if (!state) {
     const tracked = {};
     for (const p of positions) {

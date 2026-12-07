@@ -92,9 +92,9 @@ assert.equal(balanceCalls,3,"completed Beijing-day snapshots are immutable and n
 const savedBefore=records.size;
 records.clear();
 const delayed=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader,clock:()=>now+121000});
-assert.equal(delayed.stored,0);assert.equal(records.size,0);assert.equal(delayed.complete,false);
+assert.equal(delayed.stored,3);assert.equal(records.size,3);assert.equal(delayed.complete,true);
 const recovered=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader,clock:()=>now});
-assert.equal(recovered.stored,savedBefore);
+assert.equal(recovered.stored,0);assert.equal(records.size,savedBefore);
 const partialRecords=new Map();
 const partialEnv={...env,MONITOR:{...env.MONITOR,get:id=>({
   fetch:async(input,init={})=>{
@@ -182,10 +182,13 @@ assert.equal(denied.status,404);
 console.log("Passed SQLite Durable Object immutable writes, daily export and public read-only history API");
 
 const lateStart=checkedAt-360;
-const old=buildDailyHistoryCapture("2026-11-30",wallets[1],lateStart,makePositionHistorySnapshot(positions,lateStart),"100.00 pUSD",lateStart*1000+305505);
+const long=buildDailyHistoryCapture("2026-11-30",wallets[1],lateStart,makePositionHistorySnapshot(positions,lateStart),"100.00 pUSD",lateStart*1000+305505);
+assert.equal(historyWindowValid(long.portfolio),true);
+const old={...long,portfolio:{...long.portfolio,captureWindow:{...long.portfolio.captureWindow,endedAt:new Date(lateStart*1000-1).toISOString()}}};
 const fresh=buildDailyHistoryCapture("2026-11-30",wallets[1],checkedAt,makePositionHistorySnapshot(positions,checkedAt),"100.00 pUSD",now);
 assert.equal(historyWindowValid(old.portfolio),false);
 assert.equal(historyRepairAllowed(old.portfolio,fresh.portfolio,"2026-11-30",now),true);
+assert.equal(historyRepairAllowed(long.portfolio,fresh.portfolio,"2026-11-30",now),false);
 assert.equal(historyRepairAllowed(old.portfolio,fresh.portfolio,"2026-11-30",now+86400000),false);
 assert.equal(historyRepairAllowed(fresh.portfolio,old.portfolio,"2026-11-30",now),false);
 sqlRows.push({day:old.day,address:old.portfolio.address,recorded_at:old.portfolio.recordedAt,portfolio_json:JSON.stringify(old.portfolio),positions_json:JSON.stringify(old.walletPositions)});

@@ -27,7 +27,9 @@ test("invalid values and wrong-day captures are not accepted", () => {
   assert.deepEqual(missingSnapshotWallets([a,b], day, history, {...daily, wallets:[{...daily.wallets[0], recordedAt:"2026-11-28T01:10:00Z"},daily.wallets[1]]}), [a]);
 });
 
-test("a recorded but rejected valuation is missing for archive catch-up",()=>{
+test("extended complete capture is retained; malformed valuation remains missing",()=>{
  const bad={...history.snapshots[1],captureWindow:{startedAt:recordedAt,endedAt:"2026-11-29T01:15:05.000Z"}};
- assert.deepEqual(missingSnapshotWallets([a,b],day,{version:1,snapshots:[history.snapshots[0],bad]},daily),[b]);
+ assert.deepEqual(missingSnapshotWallets([a,b],day,{version:1,snapshots:[history.snapshots[0],bad]},daily),[]);
+ const malformed={...bad,captureWindow:{...bad.captureWindow,endedAt:"2026-11-29T01:09:59.000Z"}};
+ assert.deepEqual(missingSnapshotWallets([a,b],day,{version:1,snapshots:[history.snapshots[0],malformed]},daily),[b]);
 });
