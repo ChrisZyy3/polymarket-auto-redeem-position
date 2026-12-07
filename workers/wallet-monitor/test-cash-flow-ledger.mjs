@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import {initializeLedgerSql,validIndexedCoverage,mergeIndexedCoverage,reconcileIndexedCoverage,syncIndexedLedger,ledgerDoRoute,ledgerAuthorized,ledgerSyncWindow,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
+import {initializeLedgerSql,validIndexedCoverage,mergeIndexedCoverage,reconcileIndexedCoverage,retainUnresolvedReconciliation,syncIndexedLedger,ledgerDoRoute,ledgerAuthorized,ledgerSyncWindow,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
 const A="0x"+"1".repeat(40),B="0x"+"2".repeat(40),token="a".repeat(64),DAY=86400000;
 const first=Date.parse("2026-12-01T00:00:00Z"),end=first+4*DAY+20*60000;
 const tx=(t,amount,type="DEPOSIT",hash="b")=>({address:A,timestamp:t,amount,type,transactionHash:"0x"+hash.repeat(64)});
@@ -66,4 +66,26 @@ const missingRead=async(_url,init)=>{const b=JSON.parse(init.body);return Respon
 const retained=await syncIndexedLedger(sql,env,A,missingTime,missingRead,()=>missingTime);
 assert.equal(retained.reconciliation,"mismatch");assert.equal(retained.reconciliationReason,"native_cashflow_fields_missing");
 assert.equal((await (await ledgerDoRoute(sql,"/cash-flow-ledger",A,env,missingTime)).json()).reconciliation.status,"mismatch");
+// Disjoint discrepancies remain independently guarded.
+const prior={status:"mismatch",from:first,to:first+DAY,difference:10};
+const newer={status:"mismatch",from:first+2*DAY,to:first+3*DAY,difference:-10};
+const wide=coverage(first,first+5*DAY,[]);
+const both=retainUnresolvedReconciliation(prior,newer,wide,[],null);
+assert.deepEqual(both.unresolved,[{from:prior.from,to:prior.to,difference:10},{from:newer.from,to:newer.to,difference:-10}]);
+assert.deepEqual(retainUnresolvedReconciliation(both,{status:"unavailable",reason:"native_cashflow_fields_missing"},wide,[],null),both);
+const broad={status:"matched",from:first,to:first+4*DAY,difference:0};
+assert.deepEqual(retainUnresolvedReconciliation(both,broad,wide,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:0}],null),both);
+const exact={status:"matched",from:prior.from,to:prior.to,difference:0};
+const remaining=retainUnresolvedReconciliation(both,exact,wide,[{timestamp:first,net:0},{timestamp:first+DAY,net:0}],null);
+assert.deepEqual(remaining.unresolved,[{from:newer.from,to:newer.to,difference:-10}]);
+const resolved={status:"matched",from:newer.from,to:newer.to,difference:0};
+assert.deepEqual(retainUnresolvedReconciliation(remaining,resolved,wide,[{timestamp:newer.from,net:0},{timestamp:newer.to,net:0}],null),resolved);
+assert.deepEqual(retainUnresolvedReconciliation(both,broad,wide,[0,1,2,3,4].map(n=>({timestamp:first+n*DAY,net:0})),null),broad);
+// Bound storage without silently forgetting any old date.
+let many={status:"unavailable",reason:"native_points_empty"};
+const long=coverage(first,first+140*DAY,[]);
+for(let i=0;i<129;i++)many=retainUnresolvedReconciliation(many,{status:"mismatch",from:first+i*DAY,to:first+(i+1)*DAY,difference:1},long,[],null);
+assert.deepEqual(many.conservativeRange,{from:first,to:first+129*DAY});
+assert.deepEqual(retainUnresolvedReconciliation(many,{status:"matched",from:first,to:first+129*DAY,difference:0},long,[],null),many);
+assert.equal(retainUnresolvedReconciliation(many,{status:"mismatch",from:first+130*DAY,to:first+131*DAY,difference:2},long,[],null).conservativeRange.to,first+131*DAY);
 db.close();console.log("Passed indexed ledger SQLite persistence, incremental overlap, native comparison, authorization and cooldown tests");

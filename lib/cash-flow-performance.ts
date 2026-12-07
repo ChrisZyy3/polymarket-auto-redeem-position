@@ -38,7 +38,10 @@ export function dietzSegment(start:PortfolioSnapshot,end:PortfolioSnapshot,c:Cas
  // subsecond snapshot in the same second. Suppress ambiguous windows.
  if(boundaryAmbiguous(start,c.flows)||boundaryAmbiguous(end,c.flows))return null;
  const check=c.reconciliation;
- if(check?.status==="mismatch"&&check.from<windowEnd(end)&&check.to>at(start))return null;
+ if(check?.status==="mismatch"){
+  const blocked=check.conservativeRange?[check.conservativeRange]:check.unresolved??[check];
+  if(blocked.some(range=>range.from<windowEnd(end)&&range.to>at(start)))return null;
+ }
  const flows=c.flows.filter(f=>f.timestamp>a&&f.timestamp<b);
  const deposits=flows.reduce((n,f)=>n+(f.type==="DEPOSIT"?f.amount:0),0);
  const withdrawals=flows.reduce((n,f)=>n+(f.type==="WITHDRAWAL"?f.amount:0),0);

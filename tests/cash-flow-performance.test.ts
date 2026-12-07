@@ -103,3 +103,16 @@ test("provider-null diagnosis is not counted as an official match",()=>{
  const m=adjustedHistoryMetrics([a,b],[a,b],[A],[c],new Date(start+DAY+1000));
  assert.equal(m.cashFlow?.ledger?.providerMissing,1);assert.equal(m.cashFlow?.ledger?.matched,0);assert.equal(m.cashFlow?.ledger?.unavailable,1);
 });
+
+test("all unresolved ranges block only intersecting return intervals",()=>{
+ const c:CashFlowCoverage={...cover([],A,start,start+4*DAY),reconciliation:{status:"mismatch",from:start+2*DAY,to:start+3*DAY,difference:2,unresolved:[{from:start,to:end,difference:1},{from:start+2*DAY,to:start+3*DAY,difference:2}]}};
+ const rows=[0,1,2,3,4].map(i=>snap(start+i*DAY,100+i));
+ assert.equal(dietzSegment(rows[0],rows[1],c),null);
+ assert.ok(dietzSegment(rows[1],rows[2],c));
+ assert.equal(dietzSegment(rows[2],rows[3],c),null);
+ assert.ok(dietzSegment(rows[3],rows[4],c));
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(start+4*DAY+1000));
+ assert.equal(m.balanceChangeSinceStart,null);assert.equal(m.balanceChange1d,1);
+ const overflow:CashFlowCoverage={...c,reconciliation:{status:"mismatch",from:start+2*DAY,to:start+3*DAY,difference:2,conservativeRange:{from:start,to:start+3*DAY}}};
+ assert.equal(dietzSegment(rows[1],rows[2],overflow),null);
+});
