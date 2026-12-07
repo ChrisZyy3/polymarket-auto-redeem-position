@@ -5,7 +5,7 @@ import { readPortfolioHistoryFromRawUrl } from "@/lib/github-history-store";
 import { readPortfolioHistoryFromCloudflare } from "@/lib/cloudflare-history-store";
 import { resolveHistorySource } from "@/lib/history-source";
 import {
-  appendSnapshot,
+  mergePrimarySnapshot,
   snapshotsForAddress,
   type PortfolioHistory,
 } from "@/lib/portfolio-history";
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
     // Cloudflare is authoritative for dates it has captured. GitHub remains the
     // long-term archive and fallback for dates before the migration.
     if (primary.status === "fulfilled") {
-      for (const snapshot of primary.value.snapshots) history = appendSnapshot(history, snapshot);
+      for (const snapshot of primary.value.snapshots) history = mergePrimarySnapshot(history, snapshot);
     }
     const snapshots = snapshotsForAddress(history, address);
     const metrics = await loadAdjustedHistoryMetrics(snapshots, snapshots, [address]);

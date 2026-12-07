@@ -79,6 +79,24 @@ function lookbackSnapshot(
   return undefined;
 }
 
+/** Explicit bad capture windows cannot supply investment returns. Legacy rows
+ * without windows remain readable and are labeled as estimates. */
+export function valuationWindowValid(snapshot:PortfolioSnapshot):boolean {
+ const recorded=Date.parse(snapshot.recordedAt);
+ if(!Number.isFinite(recorded))return false;
+ if(!Object.hasOwn(snapshot,"captureWindow"))return true;
+ const a=Date.parse(snapshot.captureWindow?.startedAt??""),b=Date.parse(snapshot.captureWindow?.endedAt??"");
+ return Number.isFinite(a)&&Number.isFinite(b)&&a===recorded&&b>=a&&b-a<=120000&&
+  shanghaiCalendarDay(new Date(a))===shanghaiCalendarDay(new Date(b));
+}
+/** Cloudflare wins unless its valuation is explicitly rejected and the
+ * archive holds an eligible same-day fallback. Never downgrade a good row. */
+export function mergePrimarySnapshot(history:PortfolioHistory,primary:PortfolioSnapshot):PortfolioHistory {
+ const backup=history.snapshots.find(s=>s.address.toLowerCase()===primary.address.toLowerCase()&&snapshotDay(s)===snapshotDay(primary));
+ if(backup&&valuationWindowValid(backup)&&!valuationWindowValid(primary))return history;
+ return appendSnapshot(history,primary);
+}
+
 export function appendSnapshot(
   history: PortfolioHistory,
   nextSnapshot: PortfolioSnapshot,

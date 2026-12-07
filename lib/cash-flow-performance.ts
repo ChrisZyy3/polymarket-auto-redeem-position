@@ -1,4 +1,4 @@
-import {calculateHistoryMetrics,type PortfolioSnapshot,type PortfolioHistoryMetrics} from "./portfolio-history";
+import {calculateHistoryMetrics,valuationWindowValid,type PortfolioSnapshot,type PortfolioHistoryMetrics} from "./portfolio-history";
 import {shanghaiCalendarDay} from "./position-change";
 import {type CashFlowCoverage,type CashFlow} from "./cash-flow";
 import {readLedgerCashFlowCoverage} from "./cash-flow-ledger-client";
@@ -20,12 +20,7 @@ export function pairInternalTransfers(flows:CashFlow[]):Map<string,CashFlow>{
  return pairs;
 }
 const windowEnd=(s:PortfolioSnapshot)=>Object.hasOwn(s,"captureWindow")?Date.parse(s.captureWindow?.endedAt??""):at(s);
-function windowValid(s:PortfolioSnapshot){
- if(!Object.hasOwn(s,"captureWindow"))return true; // legacy estimates explicitly labeled
- if(!s.captureWindow)return false;
- const a=Date.parse(s.captureWindow.startedAt),b=windowEnd(s);
- return Number.isFinite(a)&&Number.isFinite(b)&&a===at(s)&&b>=a&&b-a<=120000;
-}
+const windowValid=valuationWindowValid;
 function boundaryAmbiguous(s:PortfolioSnapshot,flows:CashFlow[]){
  const a=Math.floor(at(s)/1000)*1000,b=Math.floor(windowEnd(s)/1000)*1000;
  return flows.some(f=>f.timestamp>=a&&f.timestamp<=b);

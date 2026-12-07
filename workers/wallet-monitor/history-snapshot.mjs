@@ -83,3 +83,21 @@ export function validateDailyHistoryCapture(body){
       Math.abs(Number(portfolio.totalBalance)-Number(portfolio.positionsValue)-Number(portfolio.availableBalance))<0.00001;
   }catch{return false;}
 }
+
+/** Legacy captures remain readable, but cannot be silently replaced. */
+export function historyWindowValid(portfolio){
+ if(!portfolio||!Number.isFinite(Date.parse(portfolio.recordedAt)))return false;
+ if(!Object.hasOwn(portfolio,"captureWindow"))return true;
+ const a=Date.parse(portfolio.captureWindow?.startedAt),b=Date.parse(portfolio.captureWindow?.endedAt);
+ return Number.isFinite(a)&&Number.isFinite(b)&&a===Date.parse(portfolio.recordedAt)&&b>=a&&b-a<=120000&&dayAt(a)===dayAt(b);
+}
+export function historyRepairAllowed(previous,next,day,now){
+ if(!previous||!next||!Object.hasOwn(previous,"captureWindow")||historyWindowValid(previous)||
+   !Object.hasOwn(next,"captureWindow")||!historyWindowValid(next)||!Number.isFinite(now))return false;
+ const a=Date.parse(previous.recordedAt),b=Date.parse(next.recordedAt),end=Date.parse(next.captureWindow.endedAt);
+ return previous.address===next.address&&dayAt(a)===day&&dayAt(b)===day&&dayAt(now)===day&&
+  b>a&&end<=now;
+}
+export function completedHistoryWallets(rows){
+ return new Set((rows||[]).filter(row=>row?.eligible!==false).map(row=>String(row.address).toLowerCase()));
+}

@@ -1,4 +1,4 @@
-import type { PortfolioHistory } from "./portfolio-history";
+import { valuationWindowValid,type PortfolioHistory } from "./portfolio-history";
 import { mergeDailyPositionHistory, shanghaiCalendarDay, type DailyPositionHistory } from "./position-change";
 
 // A wallet is complete only when both history files describe the same real capture.
@@ -25,6 +25,7 @@ export function missingSnapshotWallets(
     return !history.snapshots.some(snapshot =>
       snapshot.address.toLowerCase() === key &&
       snapshot.recordedAt === entry.recordedAt &&
+      valuationWindowValid(snapshot) &&
       Number.isFinite(snapshot.totalBalance) &&
       Number.isFinite(snapshot.positionsValue) &&
       Number.isFinite(snapshot.availableBalance) &&

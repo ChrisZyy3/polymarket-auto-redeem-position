@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildDailyHistoryCapture, makePositionHistorySnapshot, validateDailyHistoryCapture } from "./history-snapshot.mjs";
+import { buildDailyHistoryCapture, makePositionHistorySnapshot, validateDailyHistoryCapture, historyWindowValid, historyRepairAllowed } from "./history-snapshot.mjs";
 import { runDailyHistorySnapshot, WalletMonitor } from "./worker.mjs";
 import walletWorker from "./worker.mjs";
 
@@ -117,17 +117,26 @@ console.log("Passed Cloudflare daily history capture, idempotency, same-day vali
 // Exercise the actual Durable Object SQL-backed routes with a deterministic
 // SQLite cursor double. This verifies immutable per-wallet/day writes and
 // the public read-only Worker mirror without relying on a live account.
-const sqlRows=[];
+const sqlRows=[],rejectedRows=[];
 const sql={
   exec:(query,...args)=>{
     if(query.startsWith("CREATE "))return {toArray:()=>[]};
     if(query.startsWith("SELECT address,recorded_at")){
-      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]).map(x=>({address:x.address,recorded_at:x.recorded_at}))};
+      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]).map(x=>({address:x.address,recorded_at:x.recorded_at,portfolio_json:x.portfolio_json}))};
     }
     if(query.startsWith("SELECT recorded_at")){
-      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]&&x.address===args[1]).map(x=>({recorded_at:x.recorded_at}))};
+      return {toArray:()=>sqlRows.filter(x=>x.day===args[0]&&x.address===args[1]).map(x=>({recorded_at:x.recorded_at,portfolio_json:x.portfolio_json,positions_json:x.positions_json}))};
     }
-    if(query.startsWith("INSERT INTO daily_portfolio_history")){
+    if(query.startsWith("INSERT INTO daily_portfolio_history_rejected(")){
+      rejectedRows.push({day:args[0],address:args[1],recorded_at:args[2],portfolio_json:args[3],positions_json:args[4],replaced_at:args[5]});
+      return {toArray:()=>[]};
+    }
+    if(query.startsWith("UPDATE daily_portfolio_history SET")){
+      const row=sqlRows.find(x=>x.day===args[3]&&x.address===args[4]);assert.ok(row);
+      Object.assign(row,{recorded_at:args[0],portfolio_json:args[1],positions_json:args[2]});
+      return {toArray:()=>[]};
+    }
+    if(query.startsWith("INSERT INTO daily_portfolio_history(")){
       sqlRows.push({day:args[0],address:args[1],recorded_at:args[2],portfolio_json:args[3],positions_json:args[4]});
       return {toArray:()=>[]};
     }
@@ -144,7 +153,7 @@ const sql={
   }
 };
 const ctx={id:{toString:()=>"history-test"},blockConcurrencyWhile:fn=>fn(),
-  storage:{sql,get:async()=>undefined,put:async()=>{}}};
+  storage:{sql,transactionSync:fn=>fn(),get:async()=>undefined,put:async()=>{}}};
 const doEnv={WALLET_ADDRESSES:wallets.join(",")};
 const historyDo=new WalletMonitor(ctx,doEnv);
 const saveRequest=()=>new Request("https://internal/history-save",{method:"POST",
@@ -171,3 +180,28 @@ const denied=await walletWorker.fetch(new Request("https://monitor.example/histo
 assert.equal(denied.status,404);
 
 console.log("Passed SQLite Durable Object immutable writes, daily export and public read-only history API");
+
+const lateStart=checkedAt-360;
+const old=buildDailyHistoryCapture("2026-11-30",wallets[1],lateStart,makePositionHistorySnapshot(positions,lateStart),"100.00 pUSD",lateStart*1000+305505);
+const fresh=buildDailyHistoryCapture("2026-11-30",wallets[1],checkedAt,makePositionHistorySnapshot(positions,checkedAt),"100.00 pUSD",now);
+assert.equal(historyWindowValid(old.portfolio),false);
+assert.equal(historyRepairAllowed(old.portfolio,fresh.portfolio,"2026-11-30",now),true);
+assert.equal(historyRepairAllowed(old.portfolio,fresh.portfolio,"2026-11-30",now+86400000),false);
+assert.equal(historyRepairAllowed(fresh.portfolio,old.portfolio,"2026-11-30",now),false);
+sqlRows.push({day:old.day,address:old.portfolio.address,recorded_at:old.portfolio.recordedAt,portfolio_json:JSON.stringify(old.portfolio),positions_json:JSON.stringify(old.walletPositions)});
+const send=body=>historyDo.fetch(new Request("https://internal/history-save",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}));
+const actualClock=Date.now;
+try{
+ Date.now=()=>now;
+ const status=await (await historyDo.fetch(new Request("https://internal/history-status?date="+old.day))).json();
+ assert.equal(status.wallets.find(w=>w.address===wallets[1]).eligible,false);
+ assert.equal((await send(old)).status,400);
+ const repaired=await (await send(fresh)).json();assert.equal(repaired.repaired,true);
+ assert.equal(rejectedRows.length,1);assert.deepEqual(JSON.parse(rejectedRows[0].portfolio_json),old.portfolio);
+ assert.deepEqual(JSON.parse(rejectedRows[0].positions_json),old.walletPositions);
+ const nextStatus=await (await historyDo.fetch(new Request("https://internal/history-status?date="+old.day))).json();
+ assert.equal(nextStatus.wallets.find(w=>w.address===wallets[1]).eligible,true);
+ assert.equal((await (await send(fresh)).json()).duplicate,true);assert.equal(rejectedRows.length,1);
+ assert.equal(sqlRows.find(w=>w.address===wallets[0]).recorded_at,capture.portfolio.recordedAt);
+}finally{Date.now=actualClock;}
+console.log("Passed same-day rejected snapshot repair, original audit, and valid wallet immutability");
