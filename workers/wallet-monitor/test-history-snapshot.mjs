@@ -88,6 +88,13 @@ assert.equal(balanceCalls,3);
 const duplicate=await runDailyHistorySnapshot(env,fetch,now+300000,now+300000,{balanceReader,clock:()=>now});
 assert.equal(duplicate.stored,0);
 assert.equal(balanceCalls,3,"completed Beijing-day snapshots are immutable and never re-read");
+// A late balance must never persist a capture the investment reader rejects.
+const savedBefore=records.size;
+records.clear();
+const delayed=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader,clock:()=>now+121000});
+assert.equal(delayed.stored,0);assert.equal(records.size,0);assert.equal(delayed.complete,false);
+const recovered=await runDailyHistorySnapshot(env,fetch,now,now,{balanceReader,clock:()=>now});
+assert.equal(recovered.stored,savedBefore);
 const partialRecords=new Map();
 const partialEnv={...env,MONITOR:{...env.MONITOR,get:id=>({
   fetch:async(input,init={})=>{

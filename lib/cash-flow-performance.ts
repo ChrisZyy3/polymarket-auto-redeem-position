@@ -63,10 +63,19 @@ export function moneyWeightedAnnualized(start:PortfolioSnapshot,end:PortfolioSna
  const result=Math.expm1((lo+hi)/2);return Number.isFinite(result)?result:null;
 }
 export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnapshots:PortfolioSnapshot[],addresses:string[],coverages:CashFlowCoverage[],now=new Date()):PortfolioHistoryMetrics{
- const ordered=snapshots.filter(s=>Number.isFinite(at(s))&&Number.isFinite(s.totalBalance)&&s.totalBalance>=0&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
- const raw=calculateHistoryMetrics(ordered,now),first=ordered[0],latest=ordered.at(-1);
+ const allOrdered=snapshots.filter(s=>Number.isFinite(at(s))&&Number.isFinite(s.totalBalance)&&s.totalBalance>=0&&at(s)<=now.getTime()).sort((a,b)=>at(a)-at(b));
+ const raw=calculateHistoryMetrics(allOrdered,now);
  const accounts=[...new Set(addresses.map(a=>a.toLowerCase()))],byDay=new Map<string,PortfolioSnapshot>();
  for(const row of walletSnapshots){if(!Number.isFinite(at(row)))continue;const k=row.address.toLowerCase()+":"+day(row),old=byDay.get(k);if(!old||at(row)>at(old))byDay.set(k,row);}
+ // Use the most recent actual wallet snapshots for a common day. Invalid
+ // observations stay in the asset chart but cannot act as return endpoints.
+ const ordered=allOrdered.filter(s=>accounts.length>0&&accounts.every(address=>{
+  const row=byDay.get(address+":"+day(s));
+  return !!row&&windowValid(row)&&windowEnd(row)<=now.getTime();
+ }));
+ const first=ordered[0],latest=ordered.at(-1),rawLatest=allOrdered.at(-1);
+ const valuation={latestSnapshotAt:rawLatest?.recordedAt??null,performanceThrough:latest?.recordedAt??null,
+  excludedDays:allOrdered.length-ordered.length,latestRejected:!!rawLatest&&rawLatest!==latest};
  const coverageFor=(address:string,a:PortfolioSnapshot,b:PortfolioSnapshot)=>coverages.find(c=>c.address===address&&c.start<=at(a)&&c.end>=windowEnd(b));
  const uniqueFlows=[...new Map(coverages.flatMap(c=>c.flows).filter(f=>accounts.includes(f.address.toLowerCase())).map(f=>[flowKey(f),f])).values()];
  const pairs=pairInternalTransfers(uniqueFlows);
@@ -120,7 +129,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,
   changeSinceStart:all.rate,balanceChangeSinceStart:all.pnl,annualizedSinceStart:all.annual,
-  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",verification:"indexed-only",
+  cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",verification:"indexed-only",valuation,
    legacySnapshotCount:walletSnapshots.filter(s=>accounts.includes(s.address.toLowerCase())&&!s.captureWindow).length,
    matchedInternalTransfers:all.internal,ledger,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},nav:all.nav,
    depositsSinceStart:all.deposits,withdrawalsSinceStart:all.withdrawals,

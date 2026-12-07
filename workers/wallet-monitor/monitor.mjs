@@ -542,7 +542,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       // Persist before a heavy read so a 429 or process crash cannot forget it.
       await storage.put("monitor",state);
     }
-    refreshReason=fullSnapshotDue(state,now,{newActivity,dailyPending:options.dailyPending===true});
+    refreshReason=fullSnapshotDue(state,now,{newActivity,dailyPending:options.dailyPending===true,historyPending:options.historyPending===true});
     if(!refreshReason&&marketScanDue(state,now)){
       state.marketLastAttemptAt=now;
       try{

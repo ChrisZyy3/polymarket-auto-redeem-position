@@ -26,6 +26,7 @@ export interface CashFlowPerformanceInfo {
   moneyWeightedAnnualizedSinceStart: number | null;
   verification?: "indexed-only";
   legacySnapshotCount?: number;
+  valuation?: {latestSnapshotAt:string|null;performanceThrough:string|null;excludedDays:number;latestRejected:boolean};
   matchedInternalTransfers?: number | null;
   ledger?: {wallets:number;requested:number;matched:number;mismatch:number;unavailable:number;providerMissing?:number;oldestObservedAt:string|null};
   periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number}|null>;

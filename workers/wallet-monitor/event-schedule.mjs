@@ -10,13 +10,14 @@ export const eventDrivenEnabled=env=>typeof env?.POSITION_READER_TOKEN==="string
 // 08:00 Asia/Shanghai is exactly 00:00 UTC. Before the next morning the prior
 // morning remains the required snapshot, including local midnight to 08:00.
 export const morningAnchor=now=>Math.floor(now/86400)*86400;
-export function fullSnapshotDue(state,now,{newActivity=false,dailyPending=false}={}){
+export function fullSnapshotDue(state,now,{newActivity=false,dailyPending=false,historyPending=false}={}){
   if(!state||!Array.isArray(state.eventHoldings))return "baseline";
   if(newActivity)return "activity";
   if(state.positionRefreshNeededAt && now>=Number(state.positionRefreshNotBefore||0))return "reconcile";
   if(digestWindow(now*1000)){
     if(!validTime(state.lastSuccessAt)||state.lastSuccessAt<morningAnchor(now)||
        state.dailySnapshot?.checkedAt!==state.lastSuccessAt)return "daily";
+    if(historyPending&&(!validTime(state.lastSuccessAt)||now-Number(state.lastSuccessAt)>90))return "history_catchup";
     if(dailyPending&&!fresh(state.lastSuccessAt,now,DIGEST_MAX_AGE-5*60))return "daily_catchup";
   }
   return null;

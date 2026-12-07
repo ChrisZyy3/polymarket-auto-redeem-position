@@ -6,6 +6,7 @@ import {ThemeSwitch} from "@/app/components/theme-switch";
 import {PositionFilters} from "@/app/components/position-filters";
 import {PortfolioRiskPanel} from "@/app/components/portfolio-risk-panel";
 import {PortfolioHistoryChart} from "@/app/components/portfolio-history-chart";
+import {CashFlowDetails} from "@/app/components/cash-flow-details";
 import {fetchPortfolio,PortfolioRequestError,portfolioErrorMessage} from "@/lib/dashboard-data";
 import {aggregatePortfolios,filterPortfolioPositions,type PortfolioResponse,type PositionFilter} from "@/lib/portfolio-intelligence";
 import {formatUsd,formatPercent,shortenAddress} from "@/lib/dashboard-format";
@@ -109,13 +110,7 @@ export default function AllAccountsPage(){
    <div className="ui-history-metrics">
     {[[en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart],[en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d],[en?"7 days":"7日变化",metrics?.balanceChange7d,metrics?.change7d],[en?"30 days":"30日变化",metrics?.balanceChange30d,metrics?.change30d]].map(([label,amount,rate])=><div className="ui-history-metric" key={String(label)}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount as number|null|undefined,rate as number|null|undefined)}</p></div>)}
    </div>
-   <p className="ui-risk-note">{en?"Only common snapshot days; investment P/L excludes reported cash flows. Linked Modified Dietz uses actual per-wallet times; asynchronous valuations are approximate.":"仅汇总共同快照日；投资盈亏扣除官方入出金，按各钱包实际快照时间估算链式 Modified Dietz；错峰估值为近似。"} {metrics?.latestRecordedAt?new Date(metrics.latestRecordedAt).toLocaleString("en-GB",{timeZone:"Asia/Shanghai"}):"—"}</p>
-   {metrics?.cashFlow&&<p className="ui-risk-note">{en?"Indexed activity estimates, not independently reconciled. Gross flows exclude only uniquely matched internal pairs.":"官方索引估算，尚未独立对账。总入出金仅扣除唯一配对的内部划转。"} {metrics.cashFlow.matchedInternalTransfers!=null?(en?"Matched transfers: ":"已配对内部划转：")+formatUsd(metrics.cashFlow.matchedInternalTransfers):""}</p>}
-   {metrics?.cashFlow?.ledger&&<p className="ui-risk-note">{en?"Durable ledger":"持久化账本"} {metrics.cashFlow.ledger.wallets}/{metrics.cashFlow.ledger.requested} · {en?"Official matched / mismatch / unavailable":"官方交叉核对：匹配 / 差异 / 不可用"} {metrics.cashFlow.ledger.matched}/{metrics.cashFlow.ledger.mismatch}/{metrics.cashFlow.ledger.unavailable}</p>}
-   {metrics?.cashFlow?.ledger&&metrics.cashFlow.ledger.mismatch>0&&<p className="ui-balance-notice" role="status">{en?"Official sources disagree; affected periods withheld.":"官方两源资金流存在差异，相关收益区间暂不展示。"}</p>}
-   {metrics?.cashFlow?.periods&&<p className="ui-risk-note">{(["d7","d30"] as const).map(k=>metrics.cashFlow?.periods?.[k]?k.slice(1)+"D: "+metrics.cashFlow.periods[k]!.elapsedDays.toFixed(2)+(en?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
-   {metrics?.cashFlow?.nav&&<p className="ui-risk-note">{en?"Estimated net value (base 100)":"估算净值（基准100）"} {metrics.cashFlow.nav.points.at(-1)?.index.toFixed(3)} · {en?"Max observed drawdown":"最大观测回撤"} {(metrics.cashFlow.nav.maxDrawdown*100).toFixed(2)}%</p>}
-   {metrics?.cashFlow&&<p className="ui-risk-note" role="status">{metrics.cashFlow.status==="complete"?(en?"Net deposits since first common day: ":"共同记录以来净入金：")+formatUsd(metrics.cashFlow.netDepositSinceStart):(en?"Cash-flow history incomplete; unverified returns hidden.":"资金流水不完整；未核实收益已隐藏。")}</p>}
+   {metrics?.cashFlow&&<CashFlowDetails info={metrics.cashFlow} isEnglish={en} aggregate/>}
    </CollapsibleCard>
    <PortfolioHistoryChart snapshots={registry?.history?.snapshots??[]} language={language} cardId="accounts.history-chart"/>
   </section>

@@ -84,6 +84,7 @@ export class WalletMonitor {
       try{
         const body=await request.json();
         if(!validateDailyHistoryCapture(body) ||
+           (body?.portfolio?.captureWindow&&Date.parse(body.portfolio.captureWindow.endedAt)-Date.parse(body.portfolio.captureWindow.startedAt)>120000) ||
            !walletAddresses(this.env).includes(String(body?.portfolio?.address||"").toLowerCase()))
           return Response.json({ok:false,error:"Invalid daily history capture"},{status:400});
         const existing=this.ctx.storage.sql.exec(
@@ -292,7 +293,7 @@ export class WalletMonitor {
     // Each wallet has its own DO and checkpoint; overlapping invocations coalesce.
     if (!this.running) {
       this.running = poll(this.ctx.storage, this.env, fetch, undefined, wallet,
-        {dailyPending:url.searchParams.get("dailyPending")==="true"})
+        {dailyPending:url.searchParams.get("dailyPending")==="true",historyPending:url.searchParams.get("historyPending")==="true"})
         .finally(() => { this.running = null; });
     }
     try {
@@ -345,7 +346,7 @@ export function orderWalletPolls(wallets, health, tickMs=Date.now()) {
 }
 async function runAll(env, route, tickMs=Date.now()) {
   const wallets = walletAddresses(env);
-  let dailyPending=false;
+  let dailyPending=false,historyPending=new Set();
   if(route==="poll"&&eventDrivenEnabled(env)&&String(env.DAILY_REPORT_ENABLED??"true")==="true"&&digestWindow(tickMs)){
     // Only local coordinator state; no upstream call. A missing state permits
     // catch-up, while an already queued daily report stops scheduled refreshes.
@@ -355,11 +356,18 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(r.ok){const s=await r.json();dailyPending=!(typeof s.date==="string"&&s.date>=digestDate(tickMs));}
     }catch{}
   }
+  if(route==="poll"&&eventDrivenEnabled(env)&&digestWindow(tickMs)){
+    try{
+      const r=await env.MONITOR.get(env.MONITOR.idFromName("_system_portfolio_history_v1")).fetch("https://internal/history-status?date="+digestDate(tickMs));
+      if(r.ok){const s=await r.json(),saved=new Set((s.wallets||[]).map(row=>String(row.address).toLowerCase()));historyPending=new Set(wallets.filter(w=>!saved.has(w)));}
+    }catch{/* existing scheduled path retries status */}
+  }
   const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
         "https://internal/" + requestedRoute + "?wallet=" + wallet +
-          (requestedRoute==="poll"&&dailyPending?"&dailyPending=true":""),
+          (requestedRoute==="poll"&&dailyPending?"&dailyPending=true":"")+
+          (requestedRoute==="poll"&&historyPending.has(wallet)?"&historyPending=true":""),
         { method: ["status","health","auto-sell-plans"].includes(requestedRoute) ? "GET" : "POST" }
       );
       const body = await response.json();
@@ -449,12 +457,14 @@ export async function runDailyHistorySnapshot(env,fetcher=fetch,ms=Date.now(),ob
       const row=await response.json();
       const checked=Number(row.lastSuccessAt);
       if(row.ok!==true||row.positionRefreshNeededAt||!row.snapshot||
-         !Number.isFinite(checked)||checked<=0||checked>now+60||now-checked>20*60||
+         !Number.isFinite(checked)||checked<=0||checked>now||observedAtMs-checked*1000>120000||
          digestDate(checked*1000)!==day||Number(row.snapshot.checkedAt)!==checked){
         deferred++;continue;
       }
       const balance=await balanceReader(fetcher,wallet);
-      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,clock());
+      const finished=clock();
+      if(!Number.isFinite(finished)||finished<checked*1000||finished-checked*1000>120000){deferred++;continue;}
+      const capture=buildDailyHistoryCapture(day,wallet,checked,row.snapshot,balance,finished);
       const responseSave=await coordinator.fetch("https://internal/history-save",{
         method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(capture)
       });

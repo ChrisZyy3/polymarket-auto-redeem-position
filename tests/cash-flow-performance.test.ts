@@ -61,6 +61,35 @@ test("capture window containing cash flow or stale mark suppresses affected peri
  assert.equal(dietzSegment(s,{...e,captureWindow:{...e.captureWindow,endedAt:new Date(end+121000).toISOString()}},cover([],A,start,end+121000)),null);
  assert.ok(dietzSegment(s,e,cover([],A,start,end+10000)));
 });
+test("invalid latest valuation preserves prior cumulative/7/30 day returns, never yesterday",()=>{
+ const rows=Array.from({length:32},(_,i)=>snap(start+i*DAY,100+i));
+ const last=rows.at(-1)!;
+ last.captureWindow={startedAt:last.recordedAt,endedAt:new Date(Date.parse(last.recordedAt)+305000).toISOString()};
+ const c=cover([],A,start,start+31*DAY+305000);
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(start+31*DAY+306000));
+ assert.equal(m.balanceChange1d,null);
+ assert.equal(m.balanceChangeSinceStart,30);
+ assert.equal(m.balanceChange7d,7);assert.equal(m.balanceChange30d,30);
+ assert.equal(m.latestRecordedAt,last.recordedAt);
+ assert.equal(m.cashFlow?.valuation?.performanceThrough,rows[30].recordedAt);
+ assert.equal(m.cashFlow?.valuation?.latestRejected,true);assert.equal(m.cashFlow?.valuation?.excludedDays,1);
+});
+test("invalid intermediate valuation is skipped without losing intervening cash flows or mismatch protection",()=>{
+ const rows=[snap(start,100),snap(start+DAY,150),snap(start+2*DAY,155)];
+ rows[1].captureWindow={startedAt:rows[1].recordedAt,endedAt:new Date(start+DAY+305000).toISOString()};
+ const c=cover([flow(50,"DEPOSIT")],A,start,start+2*DAY);
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(start+2*DAY+1000));
+ assert.equal(m.balanceChangeSinceStart,5);assert.equal(m.balanceChange1d,null);assert.equal(m.cashFlow?.valuation?.excludedDays,1);
+ const mismatch={...c,reconciliation:{status:"mismatch" as const,from:start,to:start+DAY,difference:1}};
+ assert.equal(adjustedHistoryMetrics(rows,rows,[A],[mismatch],new Date(start+2*DAY+1000)).balanceChangeSinceStart,null);
+});
+test("aggregate excludes a day if any constituent valuation is rejected",()=>{
+ const rows=[snap(start,100),snap(start+1000,100,B),snap(end,105),snap(end+1000,105,B),snap(end+DAY,110),snap(end+DAY+1000,110,B)];
+ rows[5].captureWindow={startedAt:rows[5].recordedAt,endedAt:new Date(end+DAY+306000).toISOString()};
+ const agg=aggregateCompleteHistory(rows,[A,B]);
+ const m=adjustedHistoryMetrics(agg,rows,[A,B],[cover([],A,start,end+DAY+306000),cover([],B,start,end+DAY+306000)],new Date(end+DAY+307000));
+ assert.equal(m.balanceChangeSinceStart,10);assert.equal(m.balanceChange1d,null);assert.equal(m.cashFlow?.valuation?.latestRejected,true);
+});
 test("exact Beijing dates and observed NAV drawdown",()=>{
  const a=snap(start,100),b=snap(start+DAY,110),c=snap(start+2*DAY,105);
  const m=adjustedHistoryMetrics([a,b,c],[a,b,c],[A],[cover([],A,start,start+2*DAY)],new Date(start+2*DAY+1000));
