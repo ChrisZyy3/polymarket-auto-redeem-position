@@ -3,7 +3,7 @@
 import {config} from "../lib/config";
 import {trackedPortfolioAccounts} from "../lib/tracked-accounts";
 import {fetchCashFlowCoverage,type CashFlow} from "../lib/cash-flow";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes,canonicalReceiptBlock,sampleAcross} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,amountAtoms} from "../lib/polygon-cash-flow-shadow";
 const addresses=trackedPortfolioAccounts("").map(a=>a.toLowerCase());
 if(addresses.length!==3||new Set(addresses).size!==3||addresses.some(a=>!/^0x[0-9a-f]{40}$/.test(a)))throw Error("Expected three tracked wallets");
 let calls=0;
@@ -55,15 +55,22 @@ for(const [i,address] of addresses.entries()){
   const sampled=sampleAcross([...groups],12);
   for(const [hash,rows] of sampled){
    result.sampled++;
-   let status="unavailable";
+   let status="unavailable",stage="receipt_rpc";
    try{
     const receipt=await rpc("eth_getTransactionReceipt",[hash]);
+    stage="block_rpc";
     const n=quantity(receipt?.blockNumber);
     if(n!==null&&n<=endBlock&&canonicalReceiptBlock(receipt,await readBlock(n),rows,endBlock)){
+     stage="receipt_evidence";
      status=receiptEvidence(address,hash,rows,receipt,endBlock);
      if(status==="amount_corroborated")targetBlocks.set(hash,n);
-    }else result.canonicalTimeUnavailable++;
-   }catch{}
+     else{
+      const ls=Array.isArray(receipt?.logs)?receipt.logs:[];
+      const pusd=ls.filter((l:Record<string,unknown>)=>String(l?.address).toLowerCase()===PUSD&&Array.isArray(l.topics)&&l.topics[0]===TRANSFER);
+      console.log(JSON.stringify({wallet:i+1,diagnostic:"receipt_evidence",status,types:[...new Set(rows.map(r=>r.type))],sameDirection:new Set(rows.map(r=>r.type)).size===1,atomPrecision:rows.every(r=>amountAtoms(r.amount)!==null),receiptStatus:receipt?.status==="0x1"?"success":"other",logCount:ls.length,pusdTransfers:pusd.length,removedTypes:[...new Set(pusd.map((l:Record<string,unknown>)=>typeof l.removed))],blockNumberMatches:pusd.every((l:Record<string,unknown>)=>l.blockNumber===receipt.blockNumber),blockHashMatches:pusd.every((l:Record<string,unknown>)=>l.blockHash===receipt.blockHash),txHashMatches:pusd.every((l:Record<string,unknown>)=>l.transactionHash===hash),topicLengths:[...new Set(pusd.map((l:{topics:unknown[]})=>l.topics.length))],transferTokenCounts:Object.fromEntries([...new Set(ls.filter((l:{topics?:unknown[]})=>l?.topics?.[0]===TRANSFER).map((l:{address:string})=>l.address.toLowerCase()))].map(t=>[t,ls.filter((l:{address:string;topics?:unknown[]})=>l?.topics?.[0]===TRANSFER&&l.address.toLowerCase()===t).length]))}));
+     }
+    }else{result.canonicalTimeUnavailable++;console.log(JSON.stringify({wallet:i+1,diagnostic:"canonical_block_or_time_unavailable",receiptPresent:!!receipt,blockQuantityValid:n!==null,withinFinalized:n!==null&&n<=endBlock}));}
+   }catch(e){console.log(JSON.stringify({wallet:i+1,diagnostic:stage,error:e instanceof Error&&/^RPC HTTP [0-9]+$/.test(e.message)?e.message:"read_or_validation_failed"}));}
    if(status==="amount_corroborated")result.amountCorroborated++;
    else if(status==="amount_not_corroborated")result.amountNotCorroborated++;
    else result.unavailable++;
