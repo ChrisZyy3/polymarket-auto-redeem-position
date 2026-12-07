@@ -3,21 +3,24 @@
 import {config} from "../lib/config";
 import {trackedPortfolioAccounts} from "../lib/tracked-accounts";
 import {fetchCashFlowCoverage,type CashFlow} from "../lib/cash-flow";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,amountAtoms} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,amountAtoms,createReceiptFallback} from "../lib/polygon-cash-flow-shadow";
 const addresses=trackedPortfolioAccounts("").map(a=>a.toLowerCase());
 if(addresses.length!==3||new Set(addresses).size!==3||addresses.some(a=>!/^0x[0-9a-f]{40}$/.test(a)))throw Error("Expected three tracked wallets");
 let calls=0;
 const deadline=Date.now()+150000, budget=150;
-async function rpc(method:string,params:unknown[]){
+const BACKUP_RPC="https://polygon.drpc.org/";
+async function rpcAt(endpoint:string,method:string,params:unknown[]){
  const remaining=deadline-Date.now();
  if(calls>=budget||remaining<=0)throw Error("RPC budget exhausted");
  const id=++calls;
- const response=await fetch(config.polygonRpcUrl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id,method,params}),signal:AbortSignal.timeout(Math.min(6000,remaining)),redirect:"error"});
+ const response=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id,method,params}),signal:AbortSignal.timeout(Math.min(6000,remaining)),redirect:"error"});
  if(!response.ok)throw Error("RPC HTTP "+response.status);
  const j=await response.json();
  if(j.jsonrpc!=="2.0"||j.id!==id||j.error||!("result" in j))throw Error("RPC response unavailable");
  return j.result;
 }
+const rpc=(method:string,params:unknown[])=>rpcAt(config.polygonRpcUrl,method,params);
+const backupRpc=(method:string,params:unknown[])=>rpcAt(BACKUP_RPC,method,params);
 const hex=(n:bigint)=>"0x"+n.toString(16);
 const quantity=(v:unknown)=>typeof v==="string"&&/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(v)?BigInt(v):null;
 type Block={number:string;timestamp:string;hash:string};
@@ -39,13 +42,26 @@ if(!validBlock(finalized))throw Error("Finalized block unavailable");
 const endBlock=BigInt(finalized.number),endMs=Number(BigInt(finalized.timestamp))*1000;
 blocks.set(finalized.number,finalized);
 if(await rpc("eth_call",[{to:PUSD,data:"0x313ce567"},finalized.number])!=="0x"+"0".repeat(63)+"6")throw Error("Unexpected collateral decimals");
+// Verify backup network and canonical finalized anchor once before use.
+// Keep primary block/time checks for historical receipts; never fall back
+// after a genuine amount discrepancy.
+const readReceipt=createReceiptFallback(
+ hash=>rpc("eth_getTransactionReceipt",[hash]),
+ hash=>backupRpc("eth_getTransactionReceipt",[hash]),
+ async()=>{
+  if(await backupRpc("eth_chainId",[])!=="0x89")throw Error("Backup network mismatch");
+  const anchor=await backupRpc("eth_getBlockByNumber",[finalized.number,false]);
+  const tip=await backupRpc("eth_getBlockByNumber",["finalized",false]);
+  if(!validBlock(anchor)||!validBlock(tip)||anchor.number!==finalized.number||anchor.hash!==finalized.hash||anchor.timestamp!==finalized.timestamp||BigInt(tip.number)<endBlock)throw Error("Backup finalized anchor mismatch");
+ }
+);
 // Independently chosen, separated block windows; offsets are block counts,
 // not an assertion about exact days. Scan actual timestamps reported below.
 const independentEnds=[endBlock,endBlock-57600n,endBlock-403200n];
 const historyStart=endMs-90*86400000;
 let incomplete=false;
 for(const [i,address] of addresses.entries()){
- const result={wallet:i+1,indexedDays:90,indexedReadComplete:false,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,canonicalTimeUnavailable:0,scanWindows:0,scanFailures:0,scanTransactions:0,scanIndexed:0,scanUnclassified:0,targetHashes:0,targetHashesFound:0,classification:"not_verified"};
+ const result={wallet:i+1,indexedDays:90,indexedReadComplete:false,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,canonicalTimeUnavailable:0,backupReceipts:0,scanWindows:0,scanFailures:0,scanTransactions:0,scanIndexed:0,scanUnclassified:0,targetHashes:0,targetHashesFound:0,classification:"not_verified"};
  const groups=new Map<string,CashFlow[]>(),targetBlocks=new Map<string,bigint>();
  try{
   const recent=await fetchCashFlowCoverage(address,historyStart,endMs,undefined,12000);
@@ -57,7 +73,8 @@ for(const [i,address] of addresses.entries()){
    result.sampled++;
    let status="unavailable",stage="receipt_rpc";
    try{
-    const receipt=await rpc("eth_getTransactionReceipt",[hash]);
+    const evidence=await readReceipt(hash),receipt=evidence.receipt as any;
+    if(evidence.source==="backup")result.backupReceipts++;
     stage="block_rpc";
     const n=quantity(receipt?.blockNumber);
     if(n!==null&&n<=endBlock&&canonicalReceiptBlock(receipt,await readBlock(n),rows,endBlock)){

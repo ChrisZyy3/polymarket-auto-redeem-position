@@ -68,3 +68,21 @@ export function scanTransactionHashes(logs:unknown,address:string,from:bigint,to
  }
  return hashes;
 }
+
+// A fallback is permitted only for unavailable read-only receipt evidence,
+// not for an amount mismatch or an invalid canonical-chain comparison.
+export function createReceiptFallback(primary:(hash:string)=>Promise<unknown>,backup:(hash:string)=>Promise<unknown>,verifyBackup:()=>Promise<void>){
+ let verified:Promise<void>|undefined;
+ return async(hash:string)=>{
+  if(!HASH.test(hash))throw Error("Invalid transaction hash");
+  try{
+   const result=await primary(hash);
+   if(result!==null&&result!==undefined)return {receipt:result,source:"primary" as const};
+  }catch{/* unavailable; alternate public provider, no primary retry */}
+  verified??=verifyBackup();
+  await verified;
+  const receipt=await backup(hash);
+  if(receipt===null||receipt===undefined)throw Error("Receipt unavailable on both providers");
+  return {receipt,source:"backup" as const};
+ };
+}

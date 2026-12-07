@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,createReceiptFallback} from "../lib/polygon-cash-flow-shadow";
 import type {CashFlow} from "../lib/cash-flow";
 const a="0x"+"1".repeat(40),b="0x"+"2".repeat(40),h="0x"+"a".repeat(64),bh="0x"+"b".repeat(64);
 const word=(n:bigint)=>"0x"+n.toString(16).padStart(64,"0");
@@ -36,4 +36,19 @@ test("sample covers oldest and latest evidence; canonical block validates exact 
  assert.equal(canonicalReceiptBlock(r,b,[f],15n),false);
  assert.equal(receiptEvidence(a,h,[row],receipt([{...log(),blockNumber:"0x11"}]),16n),"unavailable");
  assert.throws(()=>scanTransactionHashes(Array.from({length:2000},()=>log()),a,15n,17n),/capped/);
+});
+
+test("receipt fallback is bounded, verifies backup once, and never replaces present evidence",async()=>{
+ let primary=0,backup=0,verification=0;
+ const read=createReceiptFallback(async()=>{primary++;throw Error("RPC HTTP 403");},async()=>{backup++;return receipt([log()]);},async()=>{verification++;});
+ assert.equal((await read(h)).source,"backup");
+ assert.equal((await read(h)).source,"backup");
+ assert.deepEqual([primary,backup,verification],[2,2,1]);
+ const present=createReceiptFallback(async()=>receipt([log(a,b)]),async()=>{throw Error("unexpected backup");},async()=>{throw Error("unexpected verification");});
+ assert.equal((await present(h)).source,"primary");
+ const nullPrimary=createReceiptFallback(async()=>null,async()=>null,async()=>{});
+ await assert.rejects(nullPrimary(h),/Receipt unavailable/);
+ const wrongChain=createReceiptFallback(async()=>null,async()=>{throw Error("must not read receipt");},async()=>{throw Error("Backup network mismatch");});
+ await assert.rejects(wrongChain(h),/Backup network mismatch/);
+ await assert.rejects(read("bad"),/Invalid transaction hash/);
 });
