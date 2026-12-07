@@ -28,3 +28,9 @@ test("known cooldown does not trigger live fallback; mismatch suppresses interse
  const s=(at:number,totalBalance:number):PortfolioSnapshot=>({address:a,recordedAt:new Date(at).toISOString(),totalBalance,positionsValue:totalBalance,availableBalance:0,positionCount:1});
  assert.equal(dietzSegment(s(start,100),s(end,101),c),null);
 });
+
+test("durable missing-provider reason is preserved, malformed reason is rejected",()=>{
+ const missing={...data,reconciliation:{status:"unavailable",reason:"native_cashflow_fields_missing"}};
+ assert.deepEqual(parseIndexedLedger(missing,a,end).reconciliation,missing.reconciliation);
+ assert.throws(()=>parseIndexedLedger({...missing,reconciliation:{status:"unavailable",reason:"bad reason!"}},a,end),/Invalid reconciliation reason/);
+});

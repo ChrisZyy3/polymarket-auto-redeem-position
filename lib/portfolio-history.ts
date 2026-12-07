@@ -27,7 +27,7 @@ export interface CashFlowPerformanceInfo {
   verification?: "indexed-only";
   legacySnapshotCount?: number;
   matchedInternalTransfers?: number | null;
-  ledger?: {wallets:number;requested:number;matched:number;mismatch:number;unavailable:number;oldestObservedAt:string|null};
+  ledger?: {wallets:number;requested:number;matched:number;mismatch:number;unavailable:number;providerMissing?:number;oldestObservedAt:string|null};
   periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number}|null>;
   nav?: {points:{recordedAt:string;index:number;drawdown:number}[];maxDrawdown:number} | null;
 }

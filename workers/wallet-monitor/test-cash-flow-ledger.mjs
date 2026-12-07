@@ -21,6 +21,7 @@ assert.deepEqual(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{tim
 assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:0},{timestamp:first+4*DAY,net:29}]).status,"mismatch");
 assert.equal(reconcileIndexedCoverage(original,[{timestamp:first,net:null},{timestamp:first+4*DAY,net:30}]).reason,"native_missing_cashflow_net");
 assert.equal(reconcileIndexedCoverage(original,[],"native_api_rate_limited").reason,"native_api_rate_limited");
+assert.equal(reconcileIndexedCoverage(original,[],"native_cashflow_fields_missing").reason,"native_cashflow_fields_missing");
 assert.equal(reconcileIndexedCoverage(original,[],"untrusted arbitrary message").reason,"native_points_empty");
 assert.equal(reconcileIndexedCoverage(original,[{timestamp:first+1000,net:0}]).reason,"native_off_grid");
 assert.equal(reconcileIndexedCoverage(original,[{timestamp:first-DAY,net:0}]).reason,"native_insufficient_in_range");
@@ -56,4 +57,13 @@ const mock={...env,MONITOR:{idFromName:x=>x,get:id=>({fetch:async url=>{
  syncs++;return Response.json({ok:true});
 }})}};
 assert.equal((await runDailyIndexedLedgerSync(mock,[A,B],true,end)).skipped,"shared_retry_after");assert.equal(syncs,0);
+// Persist a genuine mismatch, then ensure the next unavailable result cannot erase it.
+const mismatchTime=resume+DAY;
+const mismatchRead=async(_url,init)=>{const b=JSON.parse(init.body);return Response.json({version:1,coverage:coverage(b.start,b.end,[tx(first+3*DAY,25)].filter(f=>f.timestamp>=b.start)),observedAt:b.end,native:[{timestamp:first,net:0},{timestamp:first+4*DAY,net:0}]},{headers:{"x-cash-flow-reader":"vercel-v1"}});};
+assert.equal((await syncIndexedLedger(sql,env,A,mismatchTime,mismatchRead,()=>mismatchTime)).reconciliation,"mismatch");
+const missingTime=mismatchTime+DAY;
+const missingRead=async(_url,init)=>{const b=JSON.parse(init.body);return Response.json({version:1,coverage:coverage(b.start,b.end,[]),observedAt:b.end,native:[],nativeDiagnostic:"native_cashflow_fields_missing"},{headers:{"x-cash-flow-reader":"vercel-v1"}});};
+const retained=await syncIndexedLedger(sql,env,A,missingTime,missingRead,()=>missingTime);
+assert.equal(retained.reconciliation,"mismatch");assert.equal(retained.reconciliationReason,"native_cashflow_fields_missing");
+assert.equal((await (await ledgerDoRoute(sql,"/cash-flow-ledger",A,env,missingTime)).json()).reconciliation.status,"mismatch");
 db.close();console.log("Passed indexed ledger SQLite persistence, incremental overlap, native comparison, authorization and cooldown tests");

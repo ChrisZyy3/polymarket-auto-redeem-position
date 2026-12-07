@@ -34,7 +34,7 @@ export function mergeIndexedCoverage(old,next,address){
  if(!validIndexedCoverage(result,address))throw Error("Invalid merged coverage");
  return result;
 }
-const NATIVE_REASONS=new Set(["native_no_series","native_no_daily_points","native_invalid_payload","native_api_rate_limited","native_api_error","native_unexpected_error","native_points_empty"]);
+const NATIVE_REASONS=new Set(["native_no_series","native_no_daily_points","native_invalid_payload","native_api_rate_limited","native_api_error","native_unexpected_error","native_points_empty","native_cashflow_fields_missing"]);
 export function reconcileIndexedCoverage(coverage,points,nativeDiagnostic){
  const unavailable=reason=>({status:"unavailable",reason});
  if(NATIVE_REASONS.has(nativeDiagnostic))return unavailable(nativeDiagnostic);
@@ -107,13 +107,16 @@ export async function syncIndexedLedger(sql,env,address,now,fetcher=fetch,clock=
     !validIndexedCoverage(body.coverage,address)||body.coverage.end!==end||(start!==null&&body.coverage.start!==start))
    throw Error("Invalid indexed reader envelope");
   const coverage=mergeIndexedCoverage(old?.coverage??null,body.coverage,address);
-  const reconciliation=reconcileIndexedCoverage(coverage,body.native,body.nativeDiagnostic);
+  const fresh=reconcileIndexedCoverage(coverage,body.native,body.nativeDiagnostic);
+  // A prior mismatch is not disproved by missing data or a disjoint match.
+  const prior=old?.reconciliation;
+  const reconciliation=prior?.status==="mismatch"&&(fresh.status==="unavailable"||fresh.status==="matched"&&(fresh.from>prior.from||fresh.to<prior.to))?prior:fresh;
   const payload=JSON.stringify({version:1,coverage,observedAt,reconciliation});
   if(new TextEncoder().encode(payload).length>MAX_BYTES)throw Error("Ledger size cap exceeded");
   // One SQL statement atomically publishes coverage, metadata and daily success.
   const nativeWait=typeof body.nativeRetryAfterMs==="number"&&Number.isFinite(body.nativeRetryAfterMs)&&body.nativeRetryAfterMs>0?body.nativeRetryAfterMs:0;
   sql.exec("UPDATE indexed_cash_flow_ledger SET payload=?,success_day=?,next_attempt_at=0,shared_blocked_until=? WHERE id=1",payload,day,nativeWait?clock()+Math.max(nativeWait,30*60000):0);
-  return {ok:true,flows:coverage.flows.length,reconciliation:reconciliation.status,reconciliationReason:reconciliation.reason??null};
+  return {ok:true,flows:coverage.flows.length,reconciliation:reconciliation.status,reconciliationReason:fresh.reason??null};
  }catch{return {ok:false,status:null};}
 }
 export function ledgerDoRoute(sql,path,address,env,now,fetcher=fetch,clock=Date.now){

@@ -96,3 +96,10 @@ test("empty or invalid numeric rows never masquerade as a successful coverage",a
   await assert.rejects(fetchCashFlowCoverage(A,start,end,async()=>({data:{data:[{proxy_wallet:A,type:"DEPOSIT",timestamp:(start+1000)/1000,usdc_size:value,transaction_hash:hash}],pagination:{has_more:false,next_cursor:null}},source:"network",observedAt:new Date().toISOString()})),/Unverified/);
  }
 });
+
+test("provider-null diagnosis is not counted as an official match",()=>{
+ const a=snap(start,100),b=snap(start+DAY,110);
+ const c={...cover([],A,start,start+DAY),storage:"durable" as const,reconciliation:{status:"unavailable" as const,reason:"native_cashflow_fields_missing"}};
+ const m=adjustedHistoryMetrics([a,b],[a,b],[A],[c],new Date(start+DAY+1000));
+ assert.equal(m.cashFlow?.ledger?.providerMissing,1);assert.equal(m.cashFlow?.ledger?.matched,0);assert.equal(m.cashFlow?.ledger?.unavailable,1);
+});

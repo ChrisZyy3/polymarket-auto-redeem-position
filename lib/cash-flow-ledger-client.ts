@@ -18,6 +18,7 @@ export function parseIndexedLedger(value:unknown,address:string,now:number):Ledg
   const key=[f.timestamp,f.type,f.transactionHash,f.amount].join(":");if(seen.has(key))throw Error("Duplicate durable ledger flow");seen.add(key);last=f.timestamp;
  }
  if(!r||!["unavailable","matched","mismatch"].includes(r.status))throw Error("Invalid reconciliation");
+ if(r.status==="unavailable"&&r.reason!==undefined&&!(typeof r.reason==="string"&&/^[a-z_]{1,64}$/.test(r.reason)))throw Error("Invalid reconciliation reason");
  if(r.status!=="unavailable"&&(!epoch(r.from)||!epoch(r.to)||r.from<c.start||r.to>c.end||r.from>=r.to||
    r.from%86400000!==0||r.to%86400000!==0||!Number.isFinite(r.difference)||
    (r.status==="matched")!==(Math.abs(r.difference)<=0.01)))throw Error("Invalid reconciliation interval");

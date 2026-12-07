@@ -2,7 +2,7 @@ import {timingSafeEqual} from "node:crypto";
 import {fetchCashFlowCoverage,type CashFlowCoverage} from "./cash-flow";
 import {PublicApiError,readPublicJson} from "./public-api-reader";
 import {config} from "./config";
-import {parseNativePnl,recentDailyPnl} from "./native-pnl";
+import {parseNativePnl,recentDailyPnl,type NativePnlPoint} from "./native-pnl";
 import {readPortfolioHistory} from "./portfolio-history-file";
 import {readPortfolioHistoryFromRawUrl} from "./github-history-store";
 import {resolveHistorySource} from "./history-source";
@@ -26,7 +26,13 @@ async function initialStart(wallets:Set<string>,end:number){
  return Math.floor(Math.min(...dates)/1000)*1000;
 }
 class NativeDiagnosticError extends Error {
- constructor(readonly reason:"native_no_series"|"native_no_daily_points"|"native_invalid_payload"){super(reason);}
+ constructor(readonly reason:"native_no_series"|"native_no_daily_points"|"native_invalid_payload"|"native_cashflow_fields_missing"){super(reason);}
+}
+/** Never turn nullable official cash-flow atoms into zero or use economic PnL as a cash-flow substitute. */
+export function nativeCashFlowPoints(points:NativePnlPoint[]):NativeCashFlowPoint[]{
+ if(!points.length)throw new NativeDiagnosticError("native_no_daily_points");
+ if(points.every(p=>p.cashflow_net===null&&p.deposits===null&&p.withdrawals===null))throw new NativeDiagnosticError("native_cashflow_fields_missing");
+ return points.map(p=>({timestamp:p.timestamp*1000,net:p.cashflow_net}));
 }
 async function native(address:string):Promise<NativeCashFlowPoint[]>{
  const url=new URL("/v2/user-pnl",config.polymarketDataApiBaseUrl);
@@ -36,8 +42,7 @@ async function native(address:string):Promise<NativeCashFlowPoint[]>{
  try{series=parseNativePnl(result.data,address);}catch{throw new NativeDiagnosticError("native_invalid_payload");}
  if(!series)throw new NativeDiagnosticError("native_no_series");
  const points=recentDailyPnl(series).points;
- if(!points.length)throw new NativeDiagnosticError("native_no_daily_points");
- return points.map(p=>({timestamp:p.timestamp*1000,net:p.cashflow_net}));
+ return nativeCashFlowPoints(points);
 }
 /** The existing reader credential remains read-only. Only the worker may
  * schedule and persist the indexed ledger; this route never writes upstream. */

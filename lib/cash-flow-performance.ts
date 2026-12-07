@@ -112,6 +112,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
   matched:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="matched").length,
   mismatch:accounts.filter(a=>byWallet.get(a)?.reconciliation?.status==="mismatch").length,
   unavailable:accounts.filter(a=>!["matched","mismatch"].includes(byWallet.get(a)?.reconciliation?.status??"")).length,
+  providerMissing:accounts.filter(a=>{const r=byWallet.get(a)?.reconciliation;return r?.status==="unavailable"&&(r.reason==="native_cashflow_fields_missing"||r.reason==="native_missing_cashflow_net");}).length,
   oldestObservedAt:observed.length?new Date(Math.min(...observed)).toISOString():null};
  return {...raw,change1d:one.rate,balanceChange1d:one.pnl,change7d:seven.rate,balanceChange7d:seven.pnl,annualized7d:seven.annual,
   change30d:thirty.rate,balanceChange30d:thirty.pnl,annualized30d:thirty.annual,
