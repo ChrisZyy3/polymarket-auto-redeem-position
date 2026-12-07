@@ -1,4 +1,4 @@
-name: Polygon cash-flow shadow probe
+name: Polygon cash-flow shadow tests
 on:
   pull_request:
     paths:
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  unit:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -22,4 +22,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsx --test tests/polygon-cash-flow-shadow.test.ts
-      - run: npx tsx scripts/probe-polygon-cash-flow.ts
+      - run: npm run check

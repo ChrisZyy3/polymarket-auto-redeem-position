@@ -105,3 +105,25 @@ export async function readTransferWindow(
  for(const logs of pair)for(const hash of scanTransactionHashes(logs,address,from,to))hashes.add(hash);
  return {hashes,source};
 }
+
+/** Split a rejected range into two contiguous non-overlapping child ranges.
+ * No partial result is returned when a child fails. Depth is capped at two
+ * (at most seven range attempts); the caller also enforces a global RPC budget.
+ * Validation errors and rate limits are not treated as range-size failures. */
+export async function readBoundedTransferRange(from:bigint,to:bigint,
+ read:(a:bigint,b:bigint)=>Promise<{hashes:Set<string>;source:"primary"|"backup"}>){
+ if(from<0n||from>to||to-from>=300n)throw Error("Invalid scan range");
+ async function visit(a:bigint,b:bigint,depth:number):Promise<{hashes:Set<string>;backupUsed:boolean;chunks:number}>{
+  try{
+   const r=await read(a,b);
+   return {hashes:r.hashes,backupUsed:r.source==="backup",chunks:1};
+  }catch(e){
+   if(depth>=2||a===b||!(e instanceof Error)||!/^RPC HTTP (400|403|413)$/.test(e.message))throw e;
+   const mid=(a+b)/2n;
+   const left=await visit(a,mid,depth+1);
+   const right=await visit(mid+1n,b,depth+1);
+   return {hashes:new Set([...left.hashes,...right.hashes]),backupUsed:left.backupUsed||right.backupUsed,chunks:left.chunks+right.chunks};
+  }
+ }
+ return visit(from,to,0);
+}

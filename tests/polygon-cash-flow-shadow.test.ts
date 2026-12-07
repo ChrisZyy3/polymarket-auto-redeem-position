@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,createReceiptFallback,readTransferWindow} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,amountAtoms,scanTransactionHashes,canonicalReceiptBlock,sampleAcross,createReceiptFallback,readTransferWindow,readBoundedTransferRange} from "../lib/polygon-cash-flow-shadow";
 import type {CashFlow} from "../lib/cash-flow";
 const a="0x"+"1".repeat(40),b="0x"+"2".repeat(40),h="0x"+"a".repeat(64),bh="0x"+"b".repeat(64);
 const word=(n:bigint)=>"0x"+n.toString(16).padStart(64,"0");
@@ -61,4 +61,30 @@ test("window fallback discards partial primary evidence and requires verified ba
  assert.equal(empty.source,"primary");assert.equal(empty.hashes.size,0);
  await assert.rejects(readTransferWindow(async()=>[[log(b,b)],[]],async()=>{throw Error("must not replace malformed evidence");},async()=>{},a,15n,17n),/Invalid transfer/);
  await assert.rejects(readTransferWindow(async()=>{throw Error("403");},async()=>{throw Error("must not query wrong chain");},async()=>{throw Error("Backup scan boundary mismatch");},a,15n,17n),/Backup scan boundary mismatch/);
+});
+
+test("range splitting covers exact bounds without gaps and deduplicates hashes",async()=>{
+ const seen:string[]=[];
+ const r=await readBoundedTransferRange(1n,300n,async(a,b)=>{
+  seen.push(a+":"+b);
+  if(b-a>=100n)throw Error("RPC HTTP 400");
+  return {hashes:new Set([h]),source:a===1n?"backup":"primary"};
+ });
+ assert.equal(r.chunks,4);assert.equal(r.backupUsed,true);assert.deepEqual([...r.hashes],[h]);
+ assert.deepEqual(seen,["1:300","1:150","1:75","76:150","151:300","151:225","226:300"]);
+});
+test("range splitting stays bounded, rejects partial reads and never hides invalid evidence",async()=>{
+ let attempts=0;
+ await assert.rejects(readBoundedTransferRange(1n,300n,async(a,b)=>{
+  attempts++;
+  if(b-a>=150n||a>150n)throw Error("RPC HTTP 403");
+  return {hashes:new Set([h]),source:"primary"};
+ }),/RPC HTTP 403/);
+ assert.ok(attempts<=7);
+ for(const error of ["Invalid transfer log","RPC HTTP 429","RPC budget exhausted"]){
+  attempts=0;
+  await assert.rejects(readBoundedTransferRange(1n,300n,async()=>{attempts++;throw Error(error);}),new RegExp(error));
+  assert.equal(attempts,1);
+ }
+ await assert.rejects(readBoundedTransferRange(1n,301n,async()=>({hashes:new Set(),source:"primary"})),/Invalid scan range/);
 });

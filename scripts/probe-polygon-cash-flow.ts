@@ -3,7 +3,7 @@
 import {config} from "../lib/config";
 import {trackedPortfolioAccounts} from "../lib/tracked-accounts";
 import {fetchCashFlowCoverage,type CashFlow} from "../lib/cash-flow";
-import {PUSD,TRANSFER,walletTopic,receiptEvidence,canonicalReceiptBlock,sampleAcross,amountAtoms,createReceiptFallback,readTransferWindow} from "../lib/polygon-cash-flow-shadow";
+import {PUSD,TRANSFER,walletTopic,receiptEvidence,canonicalReceiptBlock,sampleAcross,amountAtoms,createReceiptFallback,readTransferWindow,readBoundedTransferRange} from "../lib/polygon-cash-flow-shadow";
 const addresses=trackedPortfolioAccounts("").map(a=>a.toLowerCase());
 if(addresses.length!==3||new Set(addresses).size!==3||addresses.some(a=>!/^0x[0-9a-f]{40}$/.test(a)))throw Error("Expected three tracked wallets");
 let calls=0;
@@ -73,7 +73,7 @@ const independentEnds=[endBlock,endBlock-57600n,endBlock-403200n];
 const historyStart=endMs-90*86400000;
 let incomplete=false;
 for(const [i,address] of addresses.entries()){
- const result={wallet:i+1,indexedDays:90,indexedReadComplete:false,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,canonicalTimeUnavailable:0,backupReceipts:0,backupWindows:0,scanWindows:0,scanFailures:0,scanTransactions:0,scanIndexed:0,scanUnclassified:0,targetHashes:0,targetHashesFound:0,classification:"not_verified"};
+ const result={wallet:i+1,indexedDays:90,indexedReadComplete:false,indexedTransactions:0,amountCorroborated:0,amountNotCorroborated:0,unavailable:0,sampled:0,canonicalTimeUnavailable:0,backupReceipts:0,backupWindows:0,splitWindows:0,scanChunks:0,scanWindows:0,scanFailures:0,scanTransactions:0,scanIndexed:0,scanUnclassified:0,targetHashes:0,targetHashesFound:0,classification:"not_verified"};
  const groups=new Map<string,CashFlow[]>(),targetBlocks=new Map<string,bigint>();
  try{
   const recent=await fetchCashFlowCoverage(address,historyStart,endMs,undefined,12000);
@@ -120,17 +120,22 @@ for(const [i,address] of addresses.entries()){
    const [a,b]=[await readBlock(w.from),await readBlock(w.to)];
    const startMs=Number(BigInt(a.timestamp))*1000,stopMs=Number(BigInt(b.timestamp))*1000;
    if(startMs>stopMs||stopMs>endMs)throw Error("Scan time invalid");
-   const common={address:PUSD,fromBlock:hex(w.from),toBlock:hex(w.to)},topic=walletTopic(address);
+   const topic=walletTopic(address);
    stage="window_logs";
-   const pair=async(read:typeof rpc):Promise<[unknown,unknown]>=>[
-    await read("eth_getLogs",[{...common,topics:[TRANSFER,topic]}]),
-    await read("eth_getLogs",[{...common,topics:[TRANSFER,null,topic]}])
-   ];
-   const {hashes:local,source}=await readTransferWindow(()=>pair(rpc),()=>pair(backupRpc),()=>verifyBackupWindow(a,b),address,w.from,w.to);
-   if(source==="backup")result.backupWindows++;
+   const {hashes:local,backupUsed,chunks}=await readBoundedTransferRange(w.from,w.to,async(from,to)=>{
+    const common={address:PUSD,fromBlock:hex(from),toBlock:hex(to)};
+    const pair=async(read:typeof rpc):Promise<[unknown,unknown]>=>[
+     await read("eth_getLogs",[{...common,topics:[TRANSFER,topic]}]),
+     await read("eth_getLogs",[{...common,topics:[TRANSFER,null,topic]}])
+    ];
+    return readTransferWindow(()=>pair(rpc),()=>pair(backupRpc),async()=>verifyBackupWindow(await readBlock(from),await readBlock(to)),address,from,to);
+   });
+   if(backupUsed)result.backupWindows++;
+   if(chunks>1)result.splitWindows++;
+   result.scanChunks+=chunks;
    result.scanWindows++;
    for(const h of local)hashes.add(h);
-   console.log(JSON.stringify({wallet:i+1,window:w.kind,source,from:new Date(startMs).toISOString(),to:new Date(stopMs).toISOString(),blocks:Number(w.to-w.from+1n),transactions:local.size}));
+   console.log(JSON.stringify({wallet:i+1,window:w.kind,backupUsed,chunks,from:new Date(startMs).toISOString(),to:new Date(stopMs).toISOString(),blocks:Number(w.to-w.from+1n),transactions:local.size}));
   }catch(e){
    result.scanFailures++;incomplete=true;
    const reason=e instanceof Error&&/^(RPC HTTP [0-9]+|RPC budget exhausted|RPC response unavailable|Backup network mismatch|Backup finalized anchor mismatch|Backup scan boundary mismatch|Invalid or capped logs|Invalid transfer log|Out of range log|Block unavailable|Scan time invalid)$/.test(e.message)?e.message:"read_or_validation_failed";
@@ -146,7 +151,11 @@ for(const [i,address] of addresses.entries()){
  }
  result.targetHashesFound=target.filter(([h])=>hashes.has(h)).length;
  if(result.targetHashesFound!==result.targetHashes||result.unavailable>0||result.amountNotCorroborated>0)incomplete=true;
- console.log(JSON.stringify(result));
+ // A complete receipt sample and successful windows are still not a full
+ // historical classification/completeness check. Report them separately.
+ const receiptStatus=!result.indexedReadComplete?"unavailable":result.amountNotCorroborated>0?"amount_discrepancy":result.unavailable>0?"incomplete":result.sampled===0?"no_indexed_transactions":"sample_corroborated";
+ const scanStatus=result.scanFailures>0||result.targetHashesFound!==result.targetHashes?"incomplete":"sample_windows_read";
+ console.log(JSON.stringify({...result,receiptStatus,scanStatus,historyCompleteness:"not_verified"}));
 }
-console.log(JSON.stringify({rpcCalls:calls,scope:"bounded_shadow_only",incomplete}));
+console.log(JSON.stringify({rpcCalls:calls,scope:"bounded_shadow_only",historyCompleteness:"not_verified",incomplete}));
 if(incomplete)process.exitCode=1;

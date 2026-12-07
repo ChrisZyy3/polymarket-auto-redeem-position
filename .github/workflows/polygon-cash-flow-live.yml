@@ -1,0 +1,38 @@
+# Diagnostic evidence only; never configure this network-dependent check as
+# a required branch-protection status. Its red result remains visible and
+# cannot be interpreted as a successful reconciliation.
+name: Polygon cash-flow live diagnostic
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "lib/polygon-cash-flow-shadow.ts"
+      - "scripts/probe-polygon-cash-flow.ts"
+      - ".github/workflows/polygon-cash-flow-live.yml"
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run bounded live diagnostic
+        id: probe
+        run: npx tsx scripts/probe-polygon-cash-flow.ts
+      - name: Report diagnostic limitation
+        if: always()
+        env:
+          PROBE_OUTCOME: ${{ steps.probe.outcome }}
+        run: |
+          echo "### Read-only Polygon diagnostic" >> "$GITHUB_STEP_SUMMARY"
+          echo "Probe outcome: $PROBE_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          echo "History completeness and external-capital classification: NOT VERIFIED." >> "$GITHUB_STEP_SUMMARY"
+          echo "See logs for receipt evidence, sampled windows, and unavailable reads. No production ledger changes." >> "$GITHUB_STEP_SUMMARY"
