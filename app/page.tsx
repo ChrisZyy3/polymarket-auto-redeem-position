@@ -53,7 +53,7 @@ import {
   resolveSellTargetAprInput, holdDecisionForPosition,
 } from "@/lib/position-apr-strategy";
 import type { EnrichedPosition } from "@/lib/types";
-import { formatNumber,formatPercent,formatUsd,shortenAddress } from "@/lib/dashboard-format";
+import { formatNumber,formatPercent,formatUsd,shortenAddress,historyPeriodDisplay } from "@/lib/dashboard-format";
 import { filterPortfolioPositions,type PositionFilter,type PortfolioResponse as ApiResponse } from "@/lib/portfolio-intelligence";
 import { SummaryCard } from "@/app/components/summary-card";
 import { PositionFilters } from "@/app/components/position-filters";
@@ -985,6 +985,8 @@ export default function Home() {
   const historyHint = isEnglish
     ? "Investment P/L excludes reported deposits and withdrawals. Returns use linked Modified Dietz; unrealized P/L and rewards remain included. All timestamps are Beijing time."
     : "投资盈亏扣除官方记录入金、加回出金，包含未实现盈亏及奖励；收益率采用链式 Modified Dietz 估算。时间均为北京时间。";
+  const sevenDay=historyPeriodDisplay(portfolioHistory?.metrics,7,isEnglish);
+  const thirtyDay=historyPeriodDisplay(portfolioHistory?.metrics,30,isEnglish);
   const dailyHistoryHint = isEnglish
     ? "Today's versus yesterday's recorded assets, adjusted for cash flows between actual snapshot times. Not a rolling 24-hour return."
     : "按北京时间实际快照间隔调整入出金；任一天缺失均不计算，并非滚动24小时收益。";
@@ -1270,8 +1272,9 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-slate-400" />}
         />
         <HistoryMetric
-          label={isEnglish ? "7-day change" : "7 日变化 / 年化"}
-          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
+          label={isEnglish ? `${sevenDay.days}-day change` : `${sevenDay.days} 日变化 / 年化`}
+          note={sevenDay.note}
+          tooltip={[sevenDay.reference ? formatShanghaiReference(sevenDay.reference.from, language) : null, historyReference, sevenDay.note, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change7d,
             portfolioHistory?.metrics.balanceChange7d,
@@ -1281,8 +1284,9 @@ export default function Home() {
           icon={<CalendarClock className="h-4 w-4 text-amber-400" />}
         />
         <HistoryMetric
-          label={isEnglish ? "30-day change" : "30 日变化 / 年化"}
-          tooltip={[historyReference, historyHint].filter(Boolean).join(" · ")}
+          label={isEnglish ? `${thirtyDay.days}-day change` : `${thirtyDay.days} 日变化 / 年化`}
+          note={thirtyDay.note}
+          tooltip={[thirtyDay.reference ? formatShanghaiReference(thirtyDay.reference.from, language) : null, historyReference, thirtyDay.note, historyHint].filter(Boolean).join(" · ")}
           value={data ? formatHistoryChange(
             portfolioHistory?.metrics.change30d,
             portfolioHistory?.metrics.balanceChange30d,
@@ -1824,11 +1828,8 @@ function HistoryMetric({
         }`}
       >
         <span className="block">{mainValue}</span>
-        {(annualizedValue || note) && (
-          <span className="mt-1 block text-xs font-medium text-slate-400">
-            {annualizedValue || note}
-          </span>
-        )}
+        {annualizedValue && <span className="mt-1 block text-xs font-medium text-slate-400">{annualizedValue}</span>}
+        {note && <span className="mt-1 block text-xs font-medium text-slate-400">{note}</span>}
       </div>
     </div>
   );

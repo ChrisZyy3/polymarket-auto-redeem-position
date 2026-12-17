@@ -29,7 +29,8 @@ export interface CashFlowPerformanceInfo {
   valuation?: {latestSnapshotAt:string|null;performanceThrough:string|null;excludedDays:number;latestRejected:boolean;longWindowDays?:number;activityCheckedDays?:number;activityUncertainDays?:number};
   matchedInternalTransfers?: number | null;
   ledger?: {wallets:number;requested:number;matched:number;mismatch:number;unavailable:number;providerMissing?:number;oldestObservedAt:string|null};
-  periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number}|null>;
+  periods?: Record<"d1"|"d7"|"d30"|"sinceStart",{from:string;to:string;elapsedDays:number;calendarDays?:number}|null>;
+  periodIssues?: Partial<Record<"d7"|"d30","missing_baseline"|"unverified_return">>;
   nav?: {points:{recordedAt:string;index:number;drawdown:number}[];maxDrawdown:number} | null;
 }
 export interface PortfolioHistoryMetrics {
