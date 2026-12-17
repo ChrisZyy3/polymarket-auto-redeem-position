@@ -4,6 +4,7 @@ import {fetchCashFlowCoverage,type CashFlowCoverage,type CashFlow} from "../lib/
 import {adjustedHistoryMetrics,dietzSegment,moneyWeightedAnnualized,loadAdjustedHistoryMetrics} from "../lib/cash-flow-performance";
 import {valuationActivityKey,checkValuationActivity} from "../lib/valuation-activity";
 import {aggregateCompleteHistory} from "../lib/aggregate-history";
+import {historyPeriodDisplay} from "../lib/dashboard-format";
 import type {PortfolioSnapshot} from "../lib/portfolio-history";
 const A="0x"+"1".repeat(40),B="0x"+"2".repeat(40),hash="0x"+"a".repeat(64),DAY=86400000;
 const start=Date.parse("2026-12-01T00:00:00Z"),end=start+DAY;
@@ -91,13 +92,15 @@ test("aggregate excludes a day if any constituent valuation is rejected",()=>{
  const m=adjustedHistoryMetrics(agg,rows,[A,B],[cover([],A,start,end+DAY+306000),cover([],B,start,end+DAY+306000)],new Date(end+DAY+307000));
  assert.equal(m.balanceChangeSinceStart,10);assert.equal(m.balanceChange1d,null);assert.equal(m.cashFlow?.valuation?.latestRejected,true);
 });
-test("exact Beijing dates and observed NAV drawdown",()=>{
+test("Beijing dates, bounded lookback and observed NAV drawdown",()=>{
  const a=snap(start,100),b=snap(start+DAY,110),c=snap(start+2*DAY,105);
  const m=adjustedHistoryMetrics([a,b,c],[a,b,c],[A],[cover([],A,start,start+2*DAY)],new Date(start+2*DAY+1000));
  nearly(m.cashFlow?.nav?.maxDrawdown??null,105/110-1);
  assert.equal(m.cashFlow?.verification,"indexed-only");assert.equal(m.cashFlow?.legacySnapshotCount,3);
  const x=snap(start+8*DAY,120);
- assert.equal(adjustedHistoryMetrics([a,x],[a,x],[A],[cover([],A,start,start+8*DAY)],new Date(start+8*DAY+1)).change7d,null);
+ const fallback=adjustedHistoryMetrics([a,x],[a,x],[A],[cover([],A,start,start+8*DAY)],new Date(start+8*DAY+1));
+ nearly(fallback.change7d,0.2);assert.equal(fallback.cashFlow?.periods?.d7?.calendarDays,8);
+ assert.equal(historyPeriodDisplay(fallback,7,true).days,8);
  const y=snap(start+7*DAY-60000,120);
  const exact=adjustedHistoryMetrics([a,y],[a,y],[A],[cover([],A,start,start+7*DAY)],new Date(start+7*DAY+1));
  nearly(exact.change7d,0.2);assert.ok(exact.cashFlow!.periods!.d7!.elapsedDays<7);
@@ -175,4 +178,38 @@ test("activity evidence checks full exact inclusive window and rejects ambiguous
  assert.equal(await checkValuationActivity(e,2500,async()=>response(none,"cache"),now),"unavailable");
  assert.equal(await checkValuationActivity(e,2500,async()=>response({data:[],pagination:{has_more:true,next_cursor:"next"}}),now),"unavailable");
  assert.equal(await checkValuationActivity(e,2500,async()=>response(none),end+306000),"unavailable");
+});
+
+test("7d and 30d use closest earlier eligible baseline within 3 extra days",()=>{
+ const rows=Array.from({length:34},(_,i)=>snap(start+i*DAY,100+i)).filter((_,i)=>i!==3&&i!==26);
+ const latest=start+33*DAY,c=cover([],A,start,latest);
+ const m=adjustedHistoryMetrics(rows,rows,[A],[c],new Date(latest+1000));
+ assert.equal(m.balanceChange7d,8);assert.equal(m.balanceChange30d,31);
+ assert.equal(m.cashFlow?.periods?.d7?.calendarDays,8);assert.equal(m.cashFlow?.periods?.d30?.calendarDays,31);
+ nearly(m.annualized30d,Math.pow(133/102,365/31)-1);
+ assert.equal(historyPeriodDisplay(m,30,false).days,31);
+ assert.match(historyPeriodDisplay(m,30,true).note??"",/31.00/);
+ const exact=snap(start+3*DAY,103),withExact=[...rows,exact];
+ const preferred=adjustedHistoryMetrics(withExact,withExact,[A],[c],new Date(latest+1000));
+ assert.equal(preferred.cashFlow?.periods?.d30?.calendarDays,30);
+ const tooFar=[snap(start,100),snap(start+34*DAY,134)];
+ const missing=adjustedHistoryMetrics(tooFar,tooFar,[A],[cover([],A,start,start+34*DAY)],new Date(start+34*DAY+1000));
+ assert.equal(missing.change30d,null);assert.equal(missing.cashFlow?.periodIssues?.d30,"missing_baseline");
+ const uncovered=adjustedHistoryMetrics(rows,rows,[A],[cover([],A,start+3*DAY,latest)],new Date(latest+1000));
+ assert.equal(uncovered.change30d,null);assert.equal(uncovered.cashFlow?.periodIssues?.d30,"unverified_return");
+});
+test("fallback requires common valid wallet dates and cash-flow coverage",()=>{
+ const raw=[snap(start,100),snap(start,100,B),snap(start+DAY,100),snap(start+8*DAY,110),snap(start+8*DAY,110,B)];
+ const agg=aggregateCompleteHistory(raw,[A,B]);
+ const m=adjustedHistoryMetrics(agg,raw,[A,B],[cover([],A,start,start+8*DAY),cover([],B,start,start+8*DAY)],new Date(start+8*DAY+1000));
+ assert.equal(m.balanceChange7d,20);assert.equal(m.cashFlow?.periods?.d7?.calendarDays,8);
+ const bad=adjustedHistoryMetrics(agg,raw,[A,B],[cover([],A,start,start+8*DAY)],new Date(start+8*DAY+1000));
+ assert.equal(bad.change7d,null);
+});
+test("recent coverage retry includes the full 33-day fallback",async()=>{
+ const rows=[snap(start,100),snap(start+7*DAY,107),snap(start+40*DAY,140)];
+ const m=await loadAdjustedHistoryMetrics(rows,rows,[A],new Date(start+40*DAY+1000),async(address,a,b)=>{
+  if(a===start)throw Error("Unverified cash flow row");return cover([],address,a,b);
+ });
+ assert.equal(m.balanceChange30d,33);assert.equal(m.cashFlow?.periods?.d30?.calendarDays,33);
 });

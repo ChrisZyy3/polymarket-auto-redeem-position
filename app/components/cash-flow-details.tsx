@@ -29,7 +29,7 @@ export function CashFlowDetails({info,isEnglish:en,aggregate=false}:{info:CashFl
    {(v?.longWindowDays??0)>0&&<p className="ui-risk-note">{en?"Extended windows use indexed activity screening, not atomic valuations. Missing or conflicting evidence is excluded from return endpoints.":"较长采集窗口依据索引活动核查，仍是非原子估值；证据缺失或存在冲突时不用于收益计算端点。"}</p>}
    {aggregate&&<p className="ui-risk-note">{en?"Common snapshot days only; staggered wallet valuations are approximate.":"仅汇总共同快照日，错峰估值为近似。"}</p>}
    {(ledger?.providerMissing??0)>0&&<p className="ui-risk-note">{en?"Official cash-flow fields unavailable for ":"官方资金流字段不可用："}{ledger!.providerMissing}/{ledger!.requested}{en?" wallets.":" 个钱包。"}</p>}
-   {info.periods&&<p className="ui-risk-note">{(["d7","d30"] as const).map(k=>info.periods?.[k]?k.slice(1)+"D: "+info.periods[k]!.elapsedDays.toFixed(2)+(en?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
+   {info.periods&&<p className="ui-risk-note">{(["d7","d30"] as const).map(k=>info.periods?.[k]?(info.periods[k]!.calendarDays??Number(k.slice(1)))+"D: "+info.periods[k]!.elapsedDays.toFixed(2)+(en?" days":" 天"):"").filter(Boolean).join(" · ")}</p>}
   </details>
  </div>;
 }

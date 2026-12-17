@@ -3,10 +3,11 @@ import {shanghaiCalendarDay} from "./position-change";
 import {type CashFlowCoverage,type CashFlow} from "./cash-flow";
 import {readLedgerCashFlowCoverage} from "./cash-flow-ledger-client";
 import {readValuationActivity,valuationActivityKey,type WindowActivityEvidence,type WindowActivityStatus} from "./valuation-activity";
+const LOOKBACK_GRACE_DAYS=3;
 const DAY=86400000, at=(s:PortfolioSnapshot)=>Date.parse(s.recordedAt);
 const day=(s:PortfolioSnapshot)=>shanghaiCalendarDay(new Date(s.recordedAt));
 const signed=(f:CashFlow)=>f.type==="DEPOSIT"?f.amount:-f.amount;
-type Period={rate:number|null;pnl:number|null;annual:number|null;deposits:number|null;withdrawals:number|null;flows:CashFlow[];internal:number|null;reference:{from:string;to:string;elapsedDays:number}|null;nav:NonNullable<NonNullable<PortfolioHistoryMetrics["cashFlow"]>["nav"]>|null};
+type Period={rate:number|null;pnl:number|null;annual:number|null;deposits:number|null;withdrawals:number|null;flows:CashFlow[];internal:number|null;reference:{from:string;to:string;elapsedDays:number;calendarDays:number}|null;nav:NonNullable<NonNullable<PortfolioHistoryMetrics["cashFlow"]>["nav"]>|null};
 const missing=():Period=>({rate:null,pnl:null,annual:null,deposits:null,withdrawals:null,flows:[],internal:null,reference:null,nav:null});
 const flowKey=(f:CashFlow)=>[f.address.toLowerCase(),f.timestamp,f.type,f.transactionHash,f.amount].join(":");
 /** Pair only unambiguous two-leg same-transaction indexed transfers. */
@@ -116,11 +117,24 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
   if(![pnl,deposits,withdrawals].every(Number.isFinite))return missing();
   const rate=rateKnown&&Number.isFinite(factor)?factor-1:null,elapsed=(at(end)-at(start))/DAY;
   const annual=rate!==null&&elapsed>0?Math.pow(1+rate,365/elapsed)-1:null;
-  return {rate,pnl,annual:annual!==null&&Number.isFinite(annual)?annual:null,deposits,withdrawals,flows,internal,reference:{from:start.recordedAt,to:end.recordedAt,elapsedDays:elapsed},nav:rate!==null&&points.length===rows.length?{points,maxDrawdown}:null};
+  return {rate,pnl,annual:annual!==null&&Number.isFinite(annual)?annual:null,deposits,withdrawals,flows,internal,reference:{from:start.recordedAt,to:end.recordedAt,elapsedDays:elapsed,calendarDays:(Date.parse(day(end))-Date.parse(day(start)))/DAY},nav:rate!==null&&points.length===rows.length?{points,maxDrawdown}:null};
  };
- const lookback=(n:number)=>latest?ordered.find(s=>day(s)===shanghaiCalendarDay(new Date(at(latest)-n*DAY))):undefined;
+ // Prefer exact Beijing calendar day; only extend to an older eligible day.
+ const lookback=(n:number)=>{
+  if(!latest)return undefined;
+  for(let extra=0;extra<=LOOKBACK_GRACE_DAYS;extra++){
+   const target=shanghaiCalendarDay(new Date(at(latest)-(n+extra)*DAY));
+   const baseline=ordered.find(s=>day(s)===target);
+   if(baseline)return baseline;
+  }
+  return undefined;
+ };
  const one=period(ordered.find(s=>s.recordedAt===raw.yesterdayRecordedAt),latest&&day(latest)===shanghaiCalendarDay(now)?latest:undefined);
- const seven=period(lookback(7),latest),thirty=period(lookback(30),latest),all=period(first,latest);
+ const baseline7=lookback(7),baseline30=lookback(30);
+ const seven=period(baseline7,latest),thirty=period(baseline30,latest),all=period(first,latest);
+ const periodIssues:NonNullable<NonNullable<PortfolioHistoryMetrics["cashFlow"]>["periodIssues"]>={};
+ if(seven.rate===null)periodIssues.d7=baseline7?"unverified_return":"missing_baseline";
+ if(thirty.rate===null)periodIssues.d30=baseline30?"unverified_return":"missing_baseline";
  const status=all.pnl!==null?"complete":one.pnl!==null||seven.pnl!==null||thirty.pnl!==null?"partial":"unavailable";
  const observed=coverages.filter(c=>c.storage==="durable"&&Number.isFinite(c.observedAt)).map(c=>c.observedAt!);
  const byWallet=new Map(coverages.map(c=>[c.address,c]));
@@ -135,7 +149,7 @@ export function adjustedHistoryMetrics(snapshots:PortfolioSnapshot[],walletSnaps
   changeSinceStart:all.rate,balanceChangeSinceStart:all.pnl,annualizedSinceStart:all.annual,
   cashFlow:{method:"modified-dietz-linked",status,source:"polymarket-activity-v2",verification:"indexed-only",valuation,
    legacySnapshotCount:walletSnapshots.filter(s=>accounts.includes(s.address.toLowerCase())&&!s.captureWindow).length,
-   matchedInternalTransfers:all.internal,ledger,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},nav:all.nav,
+   matchedInternalTransfers:all.internal,ledger,periods:{d1:one.reference,d7:seven.reference,d30:thirty.reference,sinceStart:all.reference},periodIssues,nav:all.nav,
    depositsSinceStart:all.deposits,withdrawalsSinceStart:all.withdrawals,
    netDepositSinceStart:all.deposits!==null&&all.withdrawals!==null?all.deposits-all.withdrawals:null,
    moneyWeightedAnnualizedSinceStart:accounts.length===1&&first&&latest&&all.pnl!==null?moneyWeightedAnnualized(first,latest,all.flows):null}};
@@ -158,9 +172,10 @@ export async function loadAdjustedHistoryMetrics(snapshots:PortfolioSnapshot[],w
     console.warn("cash_flow_coverage_unavailable",["Invalid cash flow envelope","Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete","Cash flow deadline"].includes(msg)?msg:"upstream_unavailable");
     // Never retry upstream cooldown/rate-limit failures immediately.
     if(["Unverified cash flow row","Ambiguous duplicate cash flow","Incomplete cash flow cursor","Cash flow pagination incomplete"].includes(msg)&&Date.now()<deadline){
-     const recent=rows.find(s=>at(s)>=at(rows.at(-1)!)-32*DAY);
-     if(recent&&recent!==rows[0]&&at(recent)<at(rows.at(-1)!)){
-      try{coverages.push(await read(address,at(recent),commonEnd,Math.min(4000,Math.max(1,deadline-Date.now()))));}catch{/* unknown remains unknown */}
+     const recentDay=shanghaiCalendarDay(new Date(at(valid.at(-1)!)-(30+LOOKBACK_GRACE_DAYS)*DAY));
+      const recentStart=Math.min(...relevant.filter(s=>day(s)>=recentDay).map(at));
+     if(Number.isFinite(recentStart)&&recentStart>commonStart&&recentStart<at(rows.at(-1)!)){
+      try{coverages.push(await read(address,recentStart,commonEnd,Math.min(4000,Math.max(1,deadline-Date.now()))));}catch{/* unknown remains unknown */}
      }
     }
    }

@@ -9,7 +9,7 @@ import {PortfolioHistoryChart} from "@/app/components/portfolio-history-chart";
 import {CashFlowDetails} from "@/app/components/cash-flow-details";
 import {fetchPortfolio,PortfolioRequestError,portfolioErrorMessage} from "@/lib/dashboard-data";
 import {aggregatePortfolios,filterPortfolioPositions,type PortfolioResponse,type PositionFilter} from "@/lib/portfolio-intelligence";
-import {formatUsd,formatPercent,shortenAddress} from "@/lib/dashboard-format";
+import {formatUsd,formatPercent,shortenAddress,historyPeriodDisplay} from "@/lib/dashboard-format";
 import type {PortfolioSnapshot,PortfolioHistoryMetrics} from "@/lib/portfolio-history";
 
 type Account={address:string;portfolio:PortfolioResponse|null;error?:unknown;skipped?:boolean};
@@ -108,7 +108,10 @@ export default function AllAccountsPage(){
   <section className="ui-history-grid" aria-label={en?"Combined history":"组合历史表现"}>
    <CollapsibleCard cardId="accounts.performance" title={en?"Performance":"收益表现"} language={language} summary={(en?"Yesterday ":"较昨日 ")+moneyChange(metrics?.balanceChange1d,metrics?.change1d)} className="ui-card-performance">
    <div className="ui-history-metrics">
-    {[[en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart],[en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d],[en?"7 days":"7日变化",metrics?.balanceChange7d,metrics?.change7d],[en?"30 days":"30日变化",metrics?.balanceChange30d,metrics?.change30d]].map(([label,amount,rate])=><div className="ui-history-metric" key={String(label)}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount as number|null|undefined,rate as number|null|undefined)}</p></div>)}
+     {([["since",en?"Since first common day":"共同记录以来",metrics?.balanceChangeSinceStart,metrics?.changeSinceStart,undefined],["d1",en?"Yesterday":"较昨日变化",metrics?.balanceChange1d,metrics?.change1d,undefined],...([7,30] as const).map(days=>{
+      const p=historyPeriodDisplay(metrics,days,en);
+      return [`d${days}`,en?`${p.days} days`:`${p.days}日变化`,days===7?metrics?.balanceChange7d:metrics?.balanceChange30d,days===7?metrics?.change7d:metrics?.change30d,p.note] as const;
+     })] as const).map(([key,label,amount,rate,note])=><div className="ui-history-metric" key={key}><p className="ui-metric-label">{label}</p><p className="ui-number ui-history-value mt-1.5">{moneyChange(amount,rate)}</p>{note&&<p className="ui-risk-note">{note}</p>}</div>)}
    </div>
    {metrics?.cashFlow&&<CashFlowDetails info={metrics.cashFlow} isEnglish={en} aggregate/>}
    </CollapsibleCard>
