@@ -34,6 +34,7 @@ try{
     try{return await route.fulfill({json:portfolio(wallet,unknownReward)});}catch{return;}
    }
    if(u.pathname==="/api/portfolio-accounts")return route.fulfill({json:{addresses:[A,B,C],history:null}});
+   if(u.pathname==="/api/position-market-activity")return route.fulfill({json:{volume24h:59224.22,volumeObservedAt:new Date().toISOString(),bestBid:.996,bestAsk:.997,spread:.001,bookObservedAt:new Date().toISOString()}});
    if(u.pathname==="/api/portfolio-maturity"){
     const p=position(wallet),stamp=new Date().toISOString();
     return route.fulfill({json:{address:wallet,portfolio:{address:wallet,fetchedAt:stamp,cash:5,rows:[{wallet,asset:p.asset,conditionId:p.conditionId,title:p.title,outcome:p.outcome,slug:p.slug,size:p.size,markValue:p.currentValue,markPrice:p.curPrice,endDate:p.endDate,estimatedEndMs:Date.now()+5*86400000,redeemable:false}]},pnl:null,issues:["pnl_unavailable"]}});
@@ -53,6 +54,21 @@ try{
   await kpis("$100.00");
   assert.deepEqual(await page.locator(".ui-kpi-grid .ui-kpi-value").allTextContents(),["$100.00","$5.00","$95.00","12.0%"]);
   await layout(viewport.width>=768?4:2);
+  const headers=await page.locator(".ui-positions-table thead th").allTextContents();
+  assert.deepEqual(headers.slice(-2).map(s=>s.trim()),["24h 成交量","买卖价差"]);
+  const volume=page.locator('td[data-column="volume24h"]').first(),spread=page.locator('td[data-column="spread"]').first();
+  await volume.getByText("$59,224.22",{exact:true}).waitFor();
+  await spread.getByText("0.10¢",{exact:true}).waitFor();
+  const tableViewport=page.locator("#positions-table-content");
+  await tableViewport.evaluate(element=>{element.scrollLeft=element.scrollWidth;});
+  const geometry=await page.evaluate(()=>{
+   const viewport=document.querySelector("#positions-table-content").getBoundingClientRect();
+   const sticky=document.querySelector('tbody td[data-column="title"]').getBoundingClientRect();
+   const volume=document.querySelector('tbody td[data-column="volume24h"]').getBoundingClientRect();
+   const spread=document.querySelector('tbody td[data-column="spread"]').getBoundingClientRect();
+   return {viewport:{left:viewport.left,right:viewport.right},sticky:{right:sticky.right},volume:{left:volume.left,right:volume.right},spread:{left:spread.left,right:spread.right}};
+  });
+  assert.ok(geometry.volume.left>=Math.max(geometry.viewport.left,geometry.sticky.right)-1&&geometry.spread.right<=geometry.viewport.right+1,JSON.stringify(geometry));
   await page.getByText("部分奖励资格未核实，综合 APR 暂不包含未知奖励。",{exact:true}).waitFor();
   assert.equal(await page.getByText("API 健康与数据新鲜度",{exact:true}).count(),0);
   await page.getByText(/持仓读取始于/).waitFor();
