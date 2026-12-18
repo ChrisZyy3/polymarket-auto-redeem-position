@@ -1,8 +1,9 @@
 import { apyFromRoi } from "./yield-math";
 import {readPublicJson,type ReadSource} from "./public-api-reader";
 // Conservative holding reward eligibility. Gamma's market flag is authoritative
-// for eligibility; the published 3.25% rate is configurable (not guaranteed).
-export const HOLDING_REWARD_APR = 0.0325;
+// Rate manually verified 2026-12-18: https://docs.polymarket.com/concepts/positions-tokens#holding-rewards
+// Variable; this is a configured rate, not a live API observation.
+export const HOLDING_REWARD_APR = 0.05;
 const GAMMA = "https://gamma-api.polymarket.com";
 function flag(obj: unknown): boolean | null {
   if (!obj || typeof obj !== "object") return null;
