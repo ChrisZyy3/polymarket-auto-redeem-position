@@ -355,7 +355,7 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
 .ui-positions-table th { font-size: var(--ui-size-caption); font-weight: 600; white-space: nowrap; }
 .ui-positions-table > thead > tr > th { padding-block: 8px; }
 .ui-positions-table > tbody > tr:not(.ui-detail-row) > td { padding-block: 12px; }
-.ui-positions-table [data-column="pricePath"], .ui-positions-table [data-column="dailyChange"], .ui-positions-table [data-column="currentValue"], .ui-positions-table [data-column="holdingPerformance"], .ui-positions-table [data-column="marketApr"] { text-align: right; }
+.ui-positions-table [data-column="pricePath"], .ui-positions-table [data-column="dailyChange"], .ui-positions-table [data-column="currentValue"], .ui-positions-table [data-column="holdingPerformance"], .ui-positions-table [data-column="marketApr"], .ui-positions-table [data-column="volume24h"], .ui-positions-table [data-column="spread"] { text-align: right; }
 .ui-positions-table th[data-column]:not([data-column="title"]):not([data-column="daysToSettle"]) button { justify-content: flex-end; text-align: right; width: 100%; }
 .ui-positions-table td[data-column="currentValue"] > div, .ui-positions-table td[data-column="holdingPerformance"] > div, .ui-positions-table td[data-column="dailyChange"] > span, .ui-positions-table td[data-column="marketApr"] > span { align-items: flex-end; justify-content: flex-end; }
 .ui-positions-table td[data-column="marketApr"] > span { align-items: center; }

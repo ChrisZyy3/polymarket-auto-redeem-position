@@ -59,6 +59,7 @@ import { SummaryCard } from "@/app/components/summary-card";
 import { PositionFilters } from "@/app/components/position-filters";
 import { PortfolioRiskPanel } from "@/app/components/portfolio-risk-panel";
 import { fetchDashboardPortfolio,portfolioErrorMessage } from "@/lib/dashboard-data";
+import type { PositionMarketActivity } from "@/lib/position-market-activity";
 
 // Structure definition for Dashboard statistics summary
 // 看板统计汇总结构接口定义
@@ -198,6 +199,7 @@ export default function Home() {
   const profileRequestVersion = useRef(0);
   const previousSigner = useRef<string | null>(null);
   const [data, setData] = useState<ApiResponse | null>(null);
+  const [marketActivity, setMarketActivity] = useState<Record<string, PositionMarketActivity>>({});
   const [loadedPortfolioAddress,setLoadedPortfolioAddress]=useState<string|null>(null);
   const [portfolioHistory, setPortfolioHistory] = useState<HistoryResponse | null>(null);
   const [dailyPositionHistory, setDailyPositionHistory] = useState<DailyPositionResponse | null>(null);
@@ -400,6 +402,41 @@ export default function Home() {
   // Memoize positions from state payload
   // 缓存提取并解析的仓位数组
   const positions = useMemo(() => data?.positions ?? [], [data]);
+  // Independent, bounded reads keep optional market data from delaying the portfolio.
+  useEffect(() => {
+    const controller = new AbortController();
+    let running = false;
+    setMarketActivity({});
+    const targets = [...new Map(positions.filter(p => !p.redeemable && /^\d{1,100}$/.test(p.asset) && /^0x[0-9a-f]{64}$/i.test(p.conditionId))
+      .map(p => [getPositionKey(p), p] as const)).values()];
+    async function refresh() {
+      if (running || controller.signal.aborted || document.visibilityState === "hidden") return;
+      running = true;
+      let index = 0;
+      const worker = async () => {
+        while (index < targets.length && !controller.signal.aborted) {
+          const position = targets[index++];
+          const key = getPositionKey(position);
+          try {
+            const params = new URLSearchParams({ tokenId: position.asset, conditionId: position.conditionId });
+            const response = await fetch(`/api/position-market-activity?${params}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) });
+            if (!response.ok) throw new Error("activity unavailable");
+            const activity = await response.json() as PositionMarketActivity;
+            if (!controller.signal.aborted) setMarketActivity(previous => ({ ...previous, [key]: activity }));
+          } catch {
+            if (!controller.signal.aborted) setMarketActivity(previous => { const next = { ...previous }; delete next[key]; return next; });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+      running = false;
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5 * 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [positions]);
   const filteredPositions=useMemo(()=>tradeMode==="yield"?filterPortfolioPositions(positions,positionSearch,positionFilter,holdAprThreshold):positions,[positions,positionSearch,positionFilter,holdAprThreshold,tradeMode]);
   const previousTokenPrices = useMemo(
     () => new Map(dailyPositionHistory?.status === "ok"
@@ -851,8 +888,34 @@ export default function Home() {
           );
         },
       },
+      {
+        id: "volume24h",
+        accessorFn: position => marketActivity[getPositionKey(position)]?.volume24h ?? undefined,
+        sortUndefined: "last",
+        header: () => <span title={isEnglish ? "Rolling 24-hour volume for this binary market, including both outcomes; distinct from the daily price snapshot." : "此二元子市场滚动 24 小时成交量，包含两个结果；时间窗口不同于较昨日快照。"}>{isEnglish ? "24h Volume" : "24h 成交量"}</span>,
+        cell: ({ row }) => {
+          const item = marketActivity[getPositionKey(row.original)];
+          const label = item?.volumeObservedAt ? (isEnglish ? `Market volume observed ${formatShanghaiReference(item.volumeObservedAt, language)} (Beijing)` : `子市场成交量，获取于北京时间 ${formatShanghaiReference(item.volumeObservedAt, language)}`) : (isEnglish ? "Volume unavailable" : "成交量不可用");
+          return <span className="ui-number text-slate-200" title={label} aria-label={label}>{formatMoneyCompact(item?.volume24h)}</span>;
+        },
+      },
+      {
+        id: "spread",
+        accessorFn: position => marketActivity[getPositionKey(position)]?.spread ?? undefined,
+        sortUndefined: "last",
+        header: () => <span title={isEnglish ? "Best ask minus best bid for the held outcome; not a quote for the full position." : "持仓方向的卖一减买一；不代表整笔仓位的实际成交价。"}>{isEnglish ? "Spread" : "买卖价差"}</span>,
+        cell: ({ row }) => {
+          const item = marketActivity[getPositionKey(row.original)];
+          const available = item?.spread !== null && item?.spread !== undefined;
+          const label = available ? (isEnglish ? `Bid ${formatPercent(item.bestBid, 2)} / ask ${formatPercent(item.bestAsk, 2)}; observed ${formatShanghaiReference(item.bookObservedAt!, language)} (Beijing)` : `买一 ${formatPercent(item.bestBid, 2)} / 卖一 ${formatPercent(item.bestAsk, 2)}；获取于北京时间 ${formatShanghaiReference(item.bookObservedAt!, language)}`) : (isEnglish ? "Spread unavailable: missing or invalid book side" : "价差不可用：订单簿缺少一侧或数据异常");
+          return <span className="flex flex-col items-end ui-number text-slate-200" title={label} aria-label={label}>
+            <span>{available ? `${(item.spread! * 100).toFixed(2)}¢` : "—"}</span>
+            {available && <span className="text-[11px] text-slate-400">{formatPercent(item.bestBid, 1)} / {formatPercent(item.bestAsk, 1)}</span>}
+          </span>;
+        },
+      },
     ],
-    [dailyPositionHistory, expandedPositionKey, handleQuoteToggle, hasReferencePrices, hasRecentReference, referenceDateLabel, holdAprThreshold, isEnglish, language, marketValues, previousTokenPrices, totalAssetValue]
+    [dailyPositionHistory, expandedPositionKey, handleQuoteToggle, hasReferencePrices, hasRecentReference, referenceDateLabel, holdAprThreshold, isEnglish, language, marketActivity, marketValues, previousTokenPrices, totalAssetValue]
   );
 
   // Setup React Table instance
