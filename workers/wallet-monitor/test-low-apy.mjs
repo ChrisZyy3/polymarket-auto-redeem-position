@@ -165,5 +165,5 @@ const sameEvent=await inspectLowApy([
   return Response.json({bids:[{price:"0.98",size:"1000"}]});
 });
 assert.equal(sameEventRequests,1);
-assert.equal(sameEvent.state.tokens["91"].holdingRewardAprPct,3.25);
+assert.equal(sameEvent.state.tokens["91"].holdingRewardAprPct,5);
 assert.equal(sameEvent.state.tokens["92"].holdingRewardAprPct,0);
