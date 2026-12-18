@@ -9,8 +9,8 @@ test("market eligibility is checked",()=>{
 test("reward is only added for confirmed true",async()=>{
  const fetcher: typeof fetch=async ()=>({ok:true,json:async()=>({holdingRewardsEnabled:true})}) as Response;
  const reward=await holdingRewardForSlug("will-china-invade-taiwan-before-2027",fetcher);
- assert.equal(reward.apr,0.0325);
- assert.equal(combinedHoldingApr(0.08,reward.apr),0.1125);
+ assert.equal(reward.apr,0.05);
+ assert.equal(combinedHoldingApr(0.08,reward.apr),0.13);
 });
 test("unknown eligibility contributes zero and stays unknown",async()=>{
  const reward=await holdingRewardForSlug("example",async()=>{throw Error("unavailable");});

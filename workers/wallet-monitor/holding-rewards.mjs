@@ -1,5 +1,7 @@
 const ROOT="https://gamma-api.polymarket.com";
-export const HOLDING_REWARD_APR=0.0325;
+// Manually verified 2026-12-18: https://docs.polymarket.com/concepts/positions-tokens#holding-rewards
+// Variable; this is configured, not a live API observation.
+export const HOLDING_REWARD_APR=0.05;
 function flag(obj) {
   if (!obj || typeof obj!=="object") return null;
   return obj.holdingRewardsEnabled===true?true:obj.holdingRewardsEnabled===false?false:null;
