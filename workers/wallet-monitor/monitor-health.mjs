@@ -2,9 +2,9 @@
 // Object coordinator and one durable notification outbox. Pure functions are
 // deliberately independent of wallet polling, trades, or settlement state.
 export const DEFAULT_HEALTH_CONFIG = Object.freeze({
-  rateLimitFailures:6,
-  otherFailures:3,
-  rateLimitSeconds:30*60,
+  rateLimitFailures:12,
+  otherFailures:6,
+  rateLimitSeconds:60*60,
   recoverSuccesses:3,
   cooldownSeconds:6*60*60,
   healthyMaxAgeSeconds:20*60
