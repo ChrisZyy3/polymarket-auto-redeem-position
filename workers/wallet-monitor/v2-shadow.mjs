@@ -18,7 +18,7 @@ export async function compareV2Positions(fetcher, user, oldPositions) {
       filter_type: "TOKENS", filter_amount: "0", limit: String(PAGE_SIZE)
     });
     if (next) params.set("cursor", next);
-    const payload = await dataApiJson(fetcher, ROOT + "?" + params);
+    const payload = await dataApiJson(fetcher, ROOT + "?" + params, {retry429:false});
     if (!Array.isArray(payload?.data) || !payload.pagination) {
       throw new Error("Unexpected Data API v2 envelope");
     }
