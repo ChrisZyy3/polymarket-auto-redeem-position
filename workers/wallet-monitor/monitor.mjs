@@ -167,7 +167,7 @@ const alertType = title => String(title || "unknown").replace(/^Polymarket\s*\u0
 const auditLog = (event, wallet, details) => console.info(event, JSON.stringify({ wallet, ...details }));
 function safePushError(error) {
   const message = String(error?.message || "");
-  return /^(HTTP [1-5][0-9]{2} from [a-zA-Z0-9.-]+|ServerChan rejected notification|PUSH_URL secret is required|PUSH_URL must be a ServerChan3 HTTPS endpoint)$/.test(message)
+  return /^(HTTP [1-5][0-9]{2} from [a-zA-Z0-9.-]+|ServerChan rejected notification|WxPusher rejected notification|PUSH_URL secret is required|PUSH_URL must be a ServerChan3 HTTPS endpoint|No push provider secret is configured|Push providers failed: (?:serverchan|wxpusher)(?:, (?:serverchan|wxpusher))*)$/.test(message)
     ? message : "Push failed (details withheld)";
 }
 
@@ -190,9 +190,12 @@ async function pages(fetcher, path, params, cap) {
   throw new Error("Pagination cap reached: " + path + "; split the time window before continuing");
 }
 
-export async function push(env, fetcher, title, desp, short) {
-  if (!env.PUSH_URL) throw new Error("PUSH_URL secret is required");
-  const url = new URL(env.PUSH_URL);
+const WXPUSHER_ENDPOINT = "https://wxpusher.zjiecode.com/api/send/message/simple-push";
+
+async function sendServerChan(env, fetcher, title, desp, short) {
+  const raw = String(env.PUSH_URL ?? "").trim();
+  if (!raw) return;
+  const url = new URL(raw);
   if (url.protocol !== "https:" || !/^\d+\.push\.ft07\.com$/.test(url.hostname)) {
     throw new Error("PUSH_URL must be a ServerChan3 HTTPS endpoint");
   }
@@ -207,6 +210,62 @@ export async function push(env, fetcher, title, desp, short) {
   }
 }
 
+async function sendWxPusher(env, fetcher, title, desp, short) {
+  const spt = String(env.WXPUSHER_SPT ?? "").trim();
+  if (!spt) return;
+  const result = await json(fetcher, WXPUSHER_ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      spt,
+      summary: short || title,
+      content: desp || short || title,
+      contentType: 3
+    }),
+    redirect: "manual",
+  });
+  if (result.code !== 1000 ||
+      (Array.isArray(result.data) &&
+        result.data.some(target => target && target.code != null && Number(target.code) !== 1000))) {
+    throw new Error("WxPusher rejected notification");
+  }
+}
+
+export async function push(env, fetcher, title, desp, short, item = null) {
+  const hasServerChan = Boolean(String(env.PUSH_URL ?? "").trim());
+  const hasWxPusher = Boolean(String(env.WXPUSHER_SPT ?? "").trim());
+  if (!hasServerChan && !hasWxPusher) {
+    throw new Error("No push provider secret is configured");
+  }
+
+  // Persist per-provider delivery on the outbox item. If one provider is
+  // temporarily unavailable, retries send only that provider and avoid
+  // duplicating a provider that already accepted the same notification.
+  const delivery = item && typeof item === "object"
+    ? (item.pushDelivery ??= {}) : null;
+  const pending = [];
+  if (hasServerChan && delivery?.serverchan !== true) {
+    pending.push(["serverchan", () => sendServerChan(env, fetcher, title, desp, short)]);
+  }
+  if (hasWxPusher && delivery?.wxpusher !== true) {
+    pending.push(["wxpusher", () => sendWxPusher(env, fetcher, title, desp, short)]);
+  }
+
+  const failures = [];
+  for (const [provider, send] of pending) {
+    try {
+      await send();
+      if (delivery) delivery[provider] = true;
+    } catch (error) {
+      failures.push({ provider, error });
+    }
+  }
+  if (failures.length === 1) throw failures[0].error;
+  if (failures.length > 1) {
+    throw new Error("Push providers failed: " + failures.map(x => x.provider).join(", "));
+  }
+}
+
 
 export async function deliverPending(storage, env, fetcher = fetch,
   now = Math.floor(Date.now() / 1000), origin = "poll") {
@@ -215,7 +274,7 @@ export async function deliverPending(storage, env, fetcher = fetch,
     // Consolidated daily reports already contain per-wallet pUSD balances.
     // Never append the legacy individual-wallet footer or query a fake wallet ID.
     if (item.skipBalanceFooter === true) {
-      await push(env, fetcher, item.title, item.desp, item.short);
+      await push(env, fetcher, item.title, item.desp, item.short, item);
       return;
     }
     const base = item.formatVersion === 2 ? item.desp :
@@ -224,7 +283,7 @@ export async function deliverPending(storage, env, fetcher = fetch,
     const footer = "\n\n---\n\n**💳 钱包余额（链上 pUSD）：" +
       (cash == null ? "暂时无法获取" : cash) +
       "**\n\n> 未扣除挂单占用，不等于可下单 Available balance。";
-    await push(env, fetcher, item.title, base + footer, item.short);
+    await push(env, fetcher, item.title, base + footer, item.short, item);
   }, { origin });
 }
 
