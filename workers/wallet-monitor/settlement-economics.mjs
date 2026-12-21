@@ -19,7 +19,7 @@ export async function readRedeemableEconomics(fetcher, wallet) {
     if (cursor) params.set("cursor", cursor);
     // Important: v2 errors or rate limits cannot interrupt the normal outbox.
     const response = await dataApiJson(fetcher, API + "?" + params.toString(),
-      { retries: 1, timeoutMs: 4500 });
+      { retries: 1, retry429: false, timeoutMs: 4500 });
     if (!Array.isArray(response?.data) || !response?.pagination)
       throw new Error("Invalid Data API v2 economics envelope");
     for (const p of response.data) {
