@@ -17,7 +17,7 @@ const row=(wallet,patch={})=>({
 });
 const ok=wallets.map(a=>row(a));
 const limited=[
-  row(A,{consecutivePollFailures:6,consecutivePollSuccesses:0,
+  row(A,{consecutivePollFailures:12,consecutivePollSuccesses:0,
     lastSuccessAt:9000,lastPollErrorKind:"rate_limit",lastPollErrorStatus:429,
     lastPollErrorEndpoint:"/v2/positions",lastPollTraceId:"abcd1234-XYZ",
     lastPollRetryAfterSeconds:120,firstPollFailureAt:9000,lastPollFailureAt:10700}),
@@ -78,12 +78,12 @@ const longPause=healthTransition(null,[
     lastPollRetryAfterSeconds:3600,nextAllowedPollAt:13600}),
   row(B,{lastSuccessAt:11880}),
   row(C,{lastSuccessAt:11880})
-],11880);
+],13600);
 assert.equal(longPause.event,"warning");
 
-// Unexpected errors preserve faster 3-round warning.
+// Unexpected errors warn after the configured 30-minute / 6-round threshold.
 const other=healthTransition(null,[
-  row(A,{lastPollErrorKind:"data_validation",consecutivePollFailures:3,
+  row(A,{lastPollErrorKind:"data_validation",consecutivePollFailures:6,
     consecutivePollSuccesses:0,lastSuccessAt:9000}),
   row(B,{lastSuccessAt:9500}),row(C,{lastSuccessAt:9500})
 ],9600);
