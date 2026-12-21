@@ -21,7 +21,7 @@ const limited=[
     lastSuccessAt:9000,lastPollErrorKind:"rate_limit",lastPollErrorStatus:429,
     lastPollErrorEndpoint:"/v2/positions",lastPollTraceId:"abcd1234-XYZ",
     lastPollRetryAfterSeconds:120,firstPollFailureAt:9000,lastPollFailureAt:10700}),
-  row(B,{consecutivePollFailures:6,consecutivePollSuccesses:0,
+  row(B,{consecutivePollFailures:12,consecutivePollSuccesses:0,
     lastSuccessAt:9000,lastPollErrorKind:"rate_limit",lastPollErrorStatus:429,
     lastPollErrorEndpoint:"/v2/activity",firstPollFailureAt:9000,lastPollFailureAt:10700}),
   row(C,{lastSuccessAt:10700})
