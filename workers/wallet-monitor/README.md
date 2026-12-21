@@ -93,6 +93,7 @@ API 某些字段完全相同且无独立日志序号的重复成交可能无法�
 
 - worker.mjs：Cron、受保护的测试/查询接口、Durable Object。
 - monitor.mjs：分页、基线、事件识别、持久 outbox、推送。
+- data-api-circuit.mjs：跨钱包 Data API 请求闸门、429 熔断和指数退避。
 - test.mjs：模拟数据与推送的行为检查。
 - wrangler.json：Cloudflare 部署配置。
 
@@ -169,8 +170,8 @@ endDate 只有日期时注明「仅提供日期」；缺失或占位符标注「
 - **每 5 分钟 Cron**：`*/5 * * * *`。同钱包、同 outcome token、同 BUY/SELL 方向、同五分钟 UTC bucket 内的拆单合并成一条通知；成交金额/份数求和，成交价格按金额加权。普通 TRADE/REDEEM 走 $100 推送门槛，WIN/LOSS/PARTIAL 等结算事件仍独立提醒。
 - **可靠 Outbox**：先将检测到的事件、checkpoint 与待发消息存储到原 Durable Object，再尝试 Server酱。推送失败不会阻断新数据检测，原消息持久留队，由 DO Alarm 进行退避重试。
 - **60 分钟活动回查窗口**：针对索引延迟保留 60 分钟重叠，结合逐 fill 的 activityKey 去重；极端超过窗口的索引延迟仍需更深的定期回查。
-- **429/503 恢复**：对 Data API 429/502/503/504 最多重试两次，加入随机抖动，遵守 Retry-After；如果服务端要求等待时间超过单轮预算，会在每个钱包 DO 中持久化 `nextAllowedPollAt`，届时才恢复上游查询，期间仍保留交易活动检查点。三个钱包错峰约 2.5 秒。
-- **健康指标**：每个钱包 DO 只持久化轮询错误和成功/失败次数；由 `_system_monitor_health_v1` 这个独立 Durable Object **统一发送 MONITOR 异常和恢复通知**。纯 429 连续失败 6 轮或距离上次成功超过 30 分钟才升级；其他错误连续失败 3 次升级；三个钱包均连续成功 3 次后发一条汇总恢复。发生同类新故障时 6 小时冷却。
+- **429/503 恢复**：生产路径由 `_system_data_api_circuit_v1` 统一协调三个钱包的 Data API 请求，默认全局间隔 2 秒、同一时间只保留一个请求租约；429 不再由每个钱包独立重试，而是统一遵守 `Retry-After`，无该字段时按 5 分钟起步的指数退避并加入抖动。短暂的正常间隔会等待，较长的全局退避会直接跳过本轮，保留原检查点。
+- **健康指标**：每个钱包 DO 只持久化轮询错误和成功/失败次数；由 `_system_monitor_health_v1` 这个独立 Durable Object **统一发送 MONITOR 异常和恢复通知**。纯 429 连续失败 12 轮或距离上次成功超过 60 分钟才升级；其他错误连续失败 6 次或约 30 分钟升级；三个钱包均连续成功 3 次后发一条汇总恢复。发生同类新故障时 6 小时冷却。
 - **Data API v2 Shadow**：每个钱包每六小时对 `/v2/positions` 进行一次只读游标分页查询，与当前 v1 仓位做 token 集合和 share 数量对照。仅记录数量与差异，不修改结算判断、PnL、Outbox 或检查点。`V2_SHADOW_ENABLED=true` 开启，设置为 false 关闭。v2 故障不会影响 v1 通知。
 - **状态兼容**：本升级继续沿用全部钱包独立的 DO ID、pending、seen、checkpoint、audit，密钥和历史账本不需要迁移/重置。
 - **状态接口**：原 `/status` 返回每个钱包的推送审计、Data API 错误分类、Retry-After 和当前退避状态；需带 `MONITOR_SECRET` 的新 `/monitor-health-status` 显示跨钱包告警协调器状态与其 Outbox 待发条数。
@@ -211,6 +212,7 @@ Default Wrangler text vars:
 - `DAILY_REPORT_ENABLED=true`
 - `REDEEM_REMINDER_ENABLED=true`, `REDEEM_DELAY_HOURS=6`, `REDEEM_COOLDOWN_HOURS=24`, `MIN_REDEEM_USD=5`
 - `RISK_ALERT_ENABLED=true`, `PRICE_ALERT_FLOOR=0.90`, `COST_DRAWDOWN_PCT=5`, `RAPID_DROP_POINTS=0.05`, `RISK_COOLDOWN_HOURS=24`
+- `DATA_API_CIRCUIT_ENABLED=true`, `DATA_API_MIN_INTERVAL_MS=2000`
 
 The default public `GET /health` still provides no personal portfolio values. New internal DO-only `/digest-snapshot`, `/digest-state`, `/digest-enqueue` routes are not exposed by the Worker's public HTTP routing. Existing protected `/status`, `/test` and `/poll` are unchanged. New storage fields only extend existing wallet DO state; no wallets, secrets, transaction permissions or checkpoints are reset.
 
@@ -234,7 +236,7 @@ node workers/wallet-monitor/test-digest.mjs
 
 Polymarket 数据 API v1 官方迁移时间表标注 2026-10-24 退役。此 Worker 现已支持独立 `DATA_API_PRIMARY=v2` 主数据读取，且原 v1 读取逻辑保留为临时回滚选项。
 
-- `DATA_API_PRIMARY=v2`：核心仓位查询走 `/v2/positions`，核心买卖/实际赎回查询走 `/v2/activity`。接口使用标准 `{data,pagination}`、`pagination.next_cursor` 游标分页，禁止旧 `offset`；429/503 重试沿用原 `data-client.mjs`。
+- `DATA_API_PRIMARY=v2`：核心仓位查询走 `/v2/positions`，核心买卖/实际赎回查询走 `/v2/activity`。接口使用标准 `{data,pagination}`、`pagination.next_cursor` 游标分页，禁止旧 `offset`；429 由账户级闸门统一退避，502/503/504 仍由 `data-client.mjs` 做有界重试。
 - 字段适配：`token_id -> asset`、`current_size -> size`、`avg_price -> avgPrice`、`current_price -> curPrice`、`total_cost_usdc -> grossInitialValue`、`entry_cost_usdc -> initialValue`、`usdc_size -> usdcSize`、`transaction_hash -> transactionHash`，保留费用字段和市场标题、选项信息。
 - `current_size` 是剩余份数，`total_size` 是累计买入份数，绝不能混用。缺失的仓位数量、活动身份、或游标异常直接失败，不当作零仓位并推进 checkpoint。
 - 新老版本迁移第一轮，对已有 Durable Object 的近 60 分钟已通知事件按交易哈希、资产、方向、成交份数及时间进行兼容去重。旧队列、历史检查点、钱包标签、持仓快照和审计字段均不重置。
@@ -285,19 +287,19 @@ Polymarket 数据 API v1 官方迁移时间表标注 2026-10-24 退役。此 Wor
 - **升级边界**：新的协调器从第一次升级后的 Cron 建立状态，旧三个钱包的检查点和 pending 通知全部保留，不重置历史活动。此前已排队的旧 MONITOR 通知若尚未发送，仍需按原 Outbox 语义投递。
 
 
-## 429 positions 服务容量保护与成交持续监控（2026-11-11）
+## 429 全局服务容量保护与成交持续监控（2026-11-11）
 
 - **2026-11-11 改为与 Dashboard 相同的 `/v2/positions` 查询方式**：`status=OPEN`、`filter_type=TOKENS`、`filter_amount=0`、`limit=500`、完整 cursor 分页；不传 `include_archived`（默认 `false`），不指定排序（默认按 `CURRENT_VALUE`）。用户明确选择与 Dashboard 统一。与原版不同，**归档市场中仍持有的仓位将不会出现在常规持仓快照中**，其相关结算/风控提醒可能缺失；即使未出现，也不得推断该仓位已清仓、已赎回或亏损。交易/赎回活动通过独立 `/v2/activity` 同步，仍按活动明细推送。
-- 新增独立 DO `_system_position_circuit_v1` 的**跨钱包持仓 API 429 熔断**：当任何钱包的 `/v2/positions` 响应 429 时，即使没有 `Retry-After`，也从 5 分钟开始按次数指数退避，最长默认 60 分钟；长 `Retry-After` 优先保证不提前重试，并加入短暂随机错峰。`/v2/positions` 收到首个 429 后不在单轮请求内再次重试，直接触发熔断，避免高负载期间重试放大。整个熔断由三个钱包共享，而不是每个钱包重复请求。同一时间只允许一个恢复探针。
-- Cron 仍为每 5 分钟，但三钱包的持仓刷新**顺序执行**，第一钱包触发熔断后后续钱包无需继续撞同一限流；钱包间仍有约 0.3–0.75 秒间隔。无需降低 BUY/SELL/REDEEM 活动检查频率。
+- 新增独立 DO `_system_data_api_circuit_v1` 的**跨钱包 Data API 429 熔断与请求闸门**：所有直接访问 `data-api.polymarket.com` 的钱包请求共用一个 2 秒最小间隔和单请求租约。任何 `/v2/activity` 或 `/v2/positions` 429 都会暂停全局请求；无 `Retry-After` 时从 5 分钟开始按次数指数退避，最长默认 60 分钟，并加入随机错峰。同一时间只允许一个恢复探针。
+- Cron 仍为每 5 分钟，三钱包的完整轮询继续顺序执行；全局闸门会把短暂请求间隔自动拉开，第一钱包触发 429 后后续钱包不会继续撞同一限流。BUY/SELL/REDEEM 活动检查频率保持不变。
 - **活动查询与持仓查询解耦**：`/v2/positions` 返回 429 或被熔断时，已初始化的钱包会单独查询完整 cursor 的 `/v2/activity`，核实 TRADE/REDEEM 的 transaction_hash、token_id、时间、方向和金额。成功后可发送精确的 BUY/SELL/REDEEM 活动通知，仍按 $100 门槛/5分钟合并。**不把这些交易反推为首次建仓、清仓或已结算**，不发基于陈旧持仓价格的 APR、WIN/LOSS 或风控提醒；成交通知正文明确说明当前仓位数据暂不可核实。
 - 新增独立 `activityCheckpoint`，只有整个活动分页完整成功后才前进；保存 `seen` 和持久化 Outbox 避免重复通知。原有 `checkpoint`、`lastSuccessAt`、持仓快照、追踪状态仍以**完整持仓及活动都成功**为准，失败不会覆盖为零仓位。全量恢复后按活动检查点重读重叠窗口，回收已去重事件并重新评估持仓状态。
 - 如果 `/v2/activity` 也报错：不推进任何活动检查点，抛错进入原有 MONITOR 故障记录与汇总告警；仍保留历史未发送通知。
-- Data API 响应的 `x-trace-id` 及 JSON `trace_id`/`code` 按严格格式清洗后存储，供 `/status` 与汇总 MONITOR 诊断；不存储完整上游 URL、钱包地址参数或访问密钥。无 `Retry-After` 时的熔断状态可通过需要 `MONITOR_SECRET` 的 `GET /position-circuit-status` 检查。
+- Data API 响应的 `x-trace-id` 及 JSON `trace_id`/`code` 按严格格式清洗后存储，供 `/status` 与汇总 MONITOR 诊断；不存储完整上游 URL、钱包地址参数或访问密钥。全局熔断状态可通过需要 `MONITOR_SECRET` 的 `GET /data-api-circuit-status` 检查；原有 `/position-circuit-status` 仍保留为持仓专项后备熔断状态。
 - 独立 `GET /health` 仍依据**完整持仓刷新**时间判断健康；仅活动还在同步但持仓陈旧时会显示不健康，避免误报“一切正常”。MONITOR 汇总通知在可确认时展示活动最近成功时间。
 - 禁止将异步限流视为钱包没有仓位；不自动交易、不改变风险阈值、5分钟成交监控或每日资产播报。此前独立 MONITOR 恢复须所有钱包连续完整成功 3 次。
-- `POSITION_CIRCUIT_ENABLED=false` 可显式关闭**共享熔断**（用于紧急回滚），但保留其他安全功能。没有该变量时默认开启。
-- 回归测试：`node workers/wallet-monitor/test-position-circuit.mjs`，覆盖无 Retry-After 429、全局熔断、恢复探针、限流时持续通知成交和独立检查点、不重复推送、完整恢复。
+- `DATA_API_CIRCUIT_ENABLED=true` 开启账户级闸门，`DATA_API_MIN_INTERVAL_MS=2000` 控制健康状态下的最小请求间隔；需要紧急回滚时可设为 `false`。原有 `POSITION_CIRCUIT_ENABLED` 仍可单独控制持仓专项后备熔断。
+- 回归测试：`node workers/wallet-monitor/test-data-api-circuit.mjs` 与 `node workers/wallet-monitor/test-position-circuit.mjs`，覆盖全局请求间隔、Retry-After、恢复探针、长退避和不向上游重复请求。
 
 
 ## Auto Sell Planner · Mark APR Dry Run (V1, 2026-11-11)

@@ -6,6 +6,7 @@ import { healthSummary, HEALTH_STALE_SECONDS } from "./health.mjs";
 import { eventDrivenEnabled,eventHealth,eventHealthSummary } from "./event-schedule.mjs";
 import { healthTransition, healthNotification } from "./monitor-health.mjs";
 import { positionCircuitGate, positionCircuitUpdate } from "./position-circuit.mjs";
+import { DATA_API_CIRCUIT_ID, dataApiCircuitGate, dataApiCircuitUpdate } from "./data-api-circuit.mjs";
 import { buildDailyHistoryCapture, validateDailyHistoryCapture, historyWindowValid, historyRepairAllowed, completedHistoryWallets } from "./history-snapshot.mjs";
 import {initializeLedgerSql,ledgerAuthorized,ledgerInstance,ledgerDoRoute,runDailyIndexedLedgerSync} from "./cash-flow-ledger.mjs";
 
@@ -255,6 +256,44 @@ export class WalletMonitor {
         }));
         return Response.json({ok:true,blockedUntil:next.blockedUntil,
           consecutive429:next.consecutive429});
+      })();
+      this.running=work.finally(()=>{this.running=null});
+      return this.running;
+    }
+    // Account-wide Data API limiter. Every wallet DO calls the same internal
+    // coordinator, so a 429 from one wallet pauses all direct Data API reads.
+    if(url.pathname==="/data-api-circuit-status" && request.method==="GET") {
+      return Response.json({ok:true,state:await this.ctx.storage.get("data-api-circuit")||null});
+    }
+    if((url.pathname==="/data-api-circuit-check" ||
+        url.pathname==="/data-api-circuit-report") && request.method==="POST") {
+      if(this.running) await this.running;
+      const work=(async()=>{
+        const body=await request.json();
+        const now=Number(body.now);
+        if(!Number.isFinite(now)||now<=0)
+          return Response.json({ok:false,error:"Invalid timestamp"},{status:400});
+        const interval=Number(this.env.DATA_API_MIN_INTERVAL_MS??2000);
+        const old=await this.ctx.storage.get("data-api-circuit");
+        if(url.pathname==="/data-api-circuit-check") {
+          const gate=dataApiCircuitGate(old,now,Math.random,interval,body.endpoint);
+          await this.ctx.storage.put("data-api-circuit",gate.state);
+          return Response.json({ok:true,allowed:gate.allowed,reason:gate.reason,
+            nextAllowedAt:gate.nextAllowedAt});
+        }
+        if(!["429","ok","other"].includes(body.event))
+          return Response.json({ok:false,error:"Invalid event"},{status:400});
+        const next=dataApiCircuitUpdate(old,body.event,now,{
+          retryAfterMs:body.retryAfterMs,intervalMs:interval,endpoint:body.endpoint,
+          status:body.status
+        });
+        await this.ctx.storage.put("data-api-circuit",next);
+        console.info("data_api_circuit_result",JSON.stringify({
+          at:now,event:body.event,endpoint:body.endpoint??null,
+          consecutive429:next.consecutive429,blockedUntilMs:next.blockedUntilMs
+        }));
+        return Response.json({ok:true,blockedUntilMs:next.blockedUntilMs,
+          nextRequestAtMs:next.nextRequestAtMs,consecutive429:next.consecutive429});
       })();
       this.running=work.finally(()=>{this.running=null});
       return this.running;
@@ -672,6 +711,10 @@ export default {
     if(path==="/monitor-health-status" && request.method==="GET"){
       const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_monitor_health_v1"));
       return coordinator.fetch("https://internal/monitor-health-status",{method:"GET"});
+    }
+    if(path==="/data-api-circuit-status" && request.method==="GET"){
+      const coordinator=env.MONITOR.get(env.MONITOR.idFromName(DATA_API_CIRCUIT_ID));
+      return coordinator.fetch("https://internal/data-api-circuit-status",{method:"GET"});
     }
     if (path === "/auto-sell-plans" && request.method === "GET") {
       return Response.json(await runAll(env,"auto-sell-plans"),{

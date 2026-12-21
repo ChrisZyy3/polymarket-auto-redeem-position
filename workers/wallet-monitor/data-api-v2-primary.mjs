@@ -80,10 +80,10 @@ async function walkV2(fetcher, endpoint, params, normalize, maxPages, retries=2)
   for (let page = 0; page < maxPages; page++) {
     const args = new URLSearchParams(params);
     if (cursor) args.set("cursor", cursor);
-    // Positions are heavy queries: a 429 is handled by the shared circuit
-    // rather than making two more requests against an overloaded endpoint.
+    // All v2 429s are handled by the account-wide circuit rather than
+    // making independent retry requests against an overloaded endpoint.
     const payload = await dataApiJson(fetcher, ROOT + endpoint + "?" + args.toString(),
-      {retry429:endpoint!=="/v2/positions",retries});
+      {retry429:false,retries});
     if (!payload || !Array.isArray(payload.data) ||
         typeof payload.pagination !== "object" || payload.pagination === null)
       throw new Error("Invalid Data API v2 envelope: " + endpoint);

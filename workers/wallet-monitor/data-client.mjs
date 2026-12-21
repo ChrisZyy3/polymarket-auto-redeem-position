@@ -47,7 +47,10 @@ export async function dataApiJson(fetcher, url, {
     let response;
     try {
       response = await fetcher(url, {signal:AbortSignal.timeout(timeoutMs)});
-    } catch {
+    } catch (error) {
+      // A shared account-level gate may throw a structured 429. Preserve it
+      // instead of converting it into a generic network error or retry storm.
+      if (error?.name === "DataApiRequestError") throw error;
       if (attempt >= retries) {
         throw new DataApiRequestError({host,endpoint,kind:"network"});
       }

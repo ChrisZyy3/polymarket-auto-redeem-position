@@ -5,6 +5,7 @@ import { mergeTradeFills } from "./trade-batch.mjs";
 import { shouldNotifyActivity } from "./activity-alert-filter.mjs";
 import { drainOutbox } from "./outbox.mjs";
 import { dataApiJson } from "./data-client.mjs";
+import { createDataApiFetcher } from "./data-api-circuit.mjs";
 import { beforePositionQuery, afterPositionQuery } from "./position-circuit.mjs";
 import { hybridPositionReaderEnabled, positionReaderFetch } from "./position-reader.mjs";
 import { eventDrivenEnabled, fullSnapshotDue, marketScanDue, activitySuccessPatch,
@@ -217,7 +218,7 @@ async function pages(fetcher, path, params, cap) {
   const rows = [];
   for (let offset = 0; offset <= cap; offset += PAGE) {
     const q = new URLSearchParams({ ...params, offset: String(offset), limit: String(PAGE) });
-    const page = await dataApiJson(fetcher, API + path + "?" + q);
+    const page = await dataApiJson(fetcher, API + path + "?" + q, {retry429:false});
     if (!Array.isArray(page)) throw new Error("Invalid Data API response: " + path);
     rows.push(...page);
     if (page.length < PAGE) return rows;
@@ -561,6 +562,9 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const minActivityAlertUsd = Number(env.MIN_ACTIVITY_ALERT_USD ?? 0);
   if (!Number.isFinite(minActivityAlertUsd) || minActivityAlertUsd < 0)
     throw new Error("Invalid MIN_ACTIVITY_ALERT_USD");
+  // All direct Data API calls in this poll share one account-wide gate.
+  // Push, Gamma, CLOB and RPC calls pass through unchanged.
+  const dataFetcher = createDataApiFetcher(env, fetcher);
   let state = await storage.get("monitor");
   if (state && state.user !== user) throw new Error("Wallet changed: use a new Durable Object instance");
   const eventMode=eventDrivenEnabled(env);
@@ -573,7 +577,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
         pending:sent.pending,...auditSnapshot(state),eventHealth:eventHealth(state,now)};
     }
     const since=Math.max(state.startedAt,Number(state.activityCheckpoint??state.checkpoint)-OVERLAP);
-    try{prefetchedActivity=await primaryV2Activity(fetcher,user,since);}
+    try{prefetchedActivity=await primaryV2Activity(dataFetcher,user,since);}
     catch(error){
       // Preserve activity checkpoint, holdings and market baselines on a failed
       // or truncated feed. Pending notifications still have their own outbox.
@@ -621,7 +625,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       }
       await storage.put("monitor",state);
     }
-    if(!refreshReason)return pollActivityOnly(storage,env,fetcher,now,user,null,
+    if(!refreshReason)return pollActivityOnly(storage,env,dataFetcher,now,user,null,
       state.positionRefreshNeededAt?"reconcile_wait":"event_idle",prefetchedActivity,marketScan);
   }
   if(eventMode)auditLog("wallet_position_due",user,{at:now,reason:refreshReason??"baseline"});
@@ -633,7 +637,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       at:now,nextAllowedPollAt:state.audit.nextAllowedPollAt,
       reason:"429_retry_after"
     });
-    return pollActivityOnly(storage,env,fetcher,now,user,null,"429_retry_after",prefetchedActivity);
+    return pollActivityOnly(storage,env,dataFetcher,now,user,null,"429_retry_after",prefetchedActivity);
   }
   if(walletWait){
     return {initialized:true,paused:true,
@@ -654,11 +658,11 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       auditLog("wallet_position_deferred",user,{
         at:now,nextAllowedAt:gate.nextAllowedAt,reason:gate.reason
       });
-      return pollActivityOnly(storage,env,fetcher,now,user,null,gate.reason,prefetchedActivity);
+      return pollActivityOnly(storage,env,dataFetcher,now,user,null,gate.reason,prefetchedActivity);
     }
     try{
       const hybrid=hybridPositionReaderEnabled(env);
-      positions=await primaryV2Positions(positionReaderFetch(env,fetcher),user,{retries:hybrid?0:2});
+      positions=await primaryV2Positions(positionReaderFetch(env,dataFetcher),user,{retries:hybrid?0:2});
       await afterPositionQuery(env,now,"ok");
     }catch(error){
       await afterPositionQuery(env,now,error?.status===429?"429":"other",
@@ -666,11 +670,11 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       // Always retain the independently checked original Data API error; if
       // activity also fails, outer error bookkeeping still holds checkpoint.
       if(state && (error?.status===429 || hybridPositionReaderEnabled(env)))
-        return pollActivityOnly(storage,env,fetcher,now,user,error,null,prefetchedActivity);
+        return pollActivityOnly(storage,env,dataFetcher,now,user,error,null,prefetchedActivity);
       throw error;
     }
   } else {
-    positions=await pages(fetcher, "/positions", {
+    positions=await pages(dataFetcher, "/positions", {
       user, sizeThreshold: "0", includeArchived: "true", sortBy: "TOKENS", sortDirection: "DESC"
     }, 10000);
   }
@@ -714,8 +718,8 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   const currentSnapshots = snapshotHoldings(positions);
   const since = Math.max(state.startedAt,
     Number(state.activityCheckpoint??state.checkpoint) - OVERLAP);
-  const activity = prefetchedActivity??(useV2 ? await primaryV2Activity(fetcher, user, since) :
-    await pages(fetcher, "/activity", {
+  const activity = prefetchedActivity??(useV2 ? await primaryV2Activity(dataFetcher, user, since) :
+    await pages(dataFetcher, "/activity", {
       user, type: "TRADE,REDEEM", start: String(since),
       end: String(now), sortBy: "TIMESTAMP", sortDirection: "ASC"
     }, 5000));
@@ -793,7 +797,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   if (settlementCandidates.length) {
     let economicsByToken = null;
     try {
-      economicsByToken = await readRedeemableEconomics(fetcher, user);
+      economicsByToken = await readRedeemableEconomics(dataFetcher, user);
     } catch {
       // Never block actual settlement notifications when v2 economics is late.
       auditLog("wallet_settlement_net_unavailable", user,
@@ -913,7 +917,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   }
   const delivery = await deliverPending(storage, env, fetcher, now, "poll");
   // Shadow reads never drive push events, PnL or legacy checkpoints.
-  await auditV2Shadow(storage, env, fetcher, user, positions, now);
+  await auditV2Shadow(storage, env, dataFetcher, user, positions, now);
   auditLog("wallet_poll_success", user, { at: now, initialized: false,
     positions: positions.length, apiVersion, alertsDetected: alertCount, pushesAccepted: delivery.accepted,
     pending: delivery.pending, pushDeferred: delivery.failed });
