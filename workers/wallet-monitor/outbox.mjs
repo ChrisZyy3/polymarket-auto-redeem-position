@@ -9,7 +9,7 @@ const log = (type, wallet, details) =>
   console.info(type, JSON.stringify({ wallet, ...details }));
 const safeError = error => {
   const message = String(error?.message || "");
-  return /^(HTTP [1-5][0-9]{2} from [a-zA-Z0-9.-]+|ServerChan rejected notification|PUSH_URL secret is required|PUSH_URL must be a ServerChan3 HTTPS endpoint)$/.test(message)
+  return /^(HTTP [1-5][0-9]{2} from [a-zA-Z0-9.-]+|ServerChan rejected notification|WxPusher rejected notification|PUSH_URL secret is required|PUSH_URL must be a ServerChan3 HTTPS endpoint|No push provider secret is configured|Push providers failed: (?:serverchan|wxpusher)(?:, (?:serverchan|wxpusher))*)$/.test(message)
     ? message : "Push failed (details withheld)";
 };
 
