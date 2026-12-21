@@ -35,15 +35,18 @@
 node test.mjs
 npx wrangler@4 login
 npx wrangler@4 secret put PUSH_URL
+npx wrangler@4 secret put WXPUSHER_SPT
 npx wrangler@4 secret put MONITOR_SECRET
 npx wrangler@4 deploy
 ~~~
 
-PUSH_URL 输入你的完整推送地址：
+PUSH_URL 输入你的完整 Server酱³ 推送地址：
 https://<uid>.push.ft07.com/send/<sendkey>.send
 
+WXPUSHER_SPT 输入 WxPusher App「我的 → SPT」里的个人令牌。配置后，每条通知会同时发送到 Server酱³ 和 WxPusher；两边都成功后才从 Outbox 移除，单边失败会只重试失败的通道。
+
 MONITOR_SECRET 自行设为一个随机长字符串，用于保护手动测试/状态查询入口。
-不要把 PUSH_URL 或 MONITOR_SECRET 提交到 GitHub。无需把浏览器的 Cookie、Origin、
+不要把 PUSH_URL、WXPUSHER_SPT 或 MONITOR_SECRET 提交到 GitHub。无需把浏览器的 Cookie、Origin、
 Referer、User-Agent 等请求头复制过来；推送只需 JSON POST。
 
 wrangler.json 已设置 3 个默认钱包地址、$5 仓位门槛、每 5 分钟 Cron、SQLite Durable Object 绑定和迁移。
@@ -66,7 +69,7 @@ curl -H "Authorization: Bearer $MONITOR_SECRET" https://worker.example.workers.d
 首次 /poll 返回 initialized:true；之后没有新事件属于正常状态。
 
 部署后查看 Workers Logs 确认没有持续错误。Data API 查询失败会保留原检查点并记录错误，后续 Cron 重试；
-推送失败则保留 Outbox，不阻塞正常轮询，由 Durable Object Alarm 独立退避重试。监控自身停机不能依靠同一个推送服务保证通知，必要时另配外部可用性监控。
+推送失败则保留 Outbox，不阻塞正常轮询，由 Durable Object Alarm 独立退避重试；如果两个通道只成功一个，下次只重试失败的通道。监控自身停机不能依靠同一个推送服务保证通知，必要时另配外部可用性监控。
 
 ## 去重与重试
 
@@ -109,7 +112,7 @@ API 某些字段完全相同且无独立日志序号的重复成交可能无法�
 The worker stores per-wallet counters in each existing Durable Object (no reset):
 - `auditSince`: epoch seconds when this version first initialized audit (not historical data).
 - `alertsDetectedCount`, `lastAlertAt`, `lastAlertType`: alerts that met trigger conditions.
-- `pushCount`, `lastPushAt`, `lastPushType`: notifications accepted by the ServerChan API.
+- `pushCount`, `lastPushAt`, `lastPushType`: notifications accepted by both configured push providers.
 - `pushFailureCount`, `lastPushErrorAt`, `lastPushError`: delivery attempts that failed.
 - `lastPushAttemptAt`, `lastPollAt`, `lastPollAlerts`, `lastPollAccepted`, `pending`:
   inspection and queue status (lastPollAt is the latest successful data-fetch checkpoint).
@@ -117,8 +120,8 @@ The worker stores per-wallet counters in each existing Durable Object (no reset)
 The protected `GET /status` returns these fields separately for each wallet. Worker Logs emit
 `wallet_poll_success`, `wallet_alert_detected`, `push_attempted`,
 `push_accepted`, and `push_failed`. These events include wallet, type, count
-and time, but never PUSH_URL, MONITOR_SECRET, notification body, or market details.
-A `push_accepted` means ServerChan acknowledged the API request, **not** that
+and time, but never PUSH_URL, WXPUSHER_SPT, MONITOR_SECRET, notification body, or market details.
+A `push_accepted` means every configured push provider acknowledged the API request, **not** that
 the phone displayed the message. A protected `POST /test` verifies the channel,
 and does not change a wallet's push counters.
 
@@ -148,6 +151,8 @@ endDate 只有日期时注明「仅提供日期」；缺失或占位符标注「
 钱包的 Durable Object ID、检查点、推送审计、Cron 和密钥均不变。
 
 ## 新版 Server酱通知格式
+
+每条通知会使用 Cloudflare Secret 中已配置的通道：保留 `PUSH_URL` 可继续发送 Server酱³，设置 `WXPUSHER_SPT` 后会额外发送 WxPusher。Outbox 会记录每个通道的成功状态，故障重试时只发送尚未成功的通道。
 
 - 锁屏标题 title：🟢 BUY / 🟠 SELL / 🏆 WIN / 🔴 LOSS / 🟣 PARTIAL / 💰 REDEEM + 钱包名称 + 主要金额。
 - 通知摘要 short：市场名称、YES/NO、成交份数和单价或预计盈亏。
