@@ -180,9 +180,9 @@ export class WalletMonitor {
         if(!saved) saved={user:"_system_monitor_health_v1",pending:[],
           audit:{pushCount:0,pushFailureCount:0}};
         const transition=healthTransition(saved.healthState,wallets,now,{
-          rateLimitFailures:Number(this.env.MONITOR_429_FAILURE_ROUNDS??6),
-          otherFailures:Number(this.env.MONITOR_OTHER_FAILURE_ROUNDS??3),
-          rateLimitSeconds:Number(this.env.MONITOR_429_ALERT_MINUTES??30)*60,
+          rateLimitFailures:Number(this.env.MONITOR_429_FAILURE_ROUNDS??12),
+          otherFailures:Number(this.env.MONITOR_OTHER_FAILURE_ROUNDS??6),
+          rateLimitSeconds:Number(this.env.MONITOR_429_ALERT_MINUTES??60)*60,
           recoverSuccesses:Number(this.env.MONITOR_RECOVERY_SUCCESS_ROUNDS??3),
           cooldownSeconds:Number(this.env.MONITOR_ALERT_COOLDOWN_HOURS??6)*3600
         });
