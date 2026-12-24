@@ -57,6 +57,16 @@ export class WalletMonitor {
         .finally(() => { this.running = null; });
     }
     await this.running;
+    const collected=await this.ctx.storage.get("low-apr-collected");
+    if(Array.isArray(collected)&&collected.length){
+      const response=await this.fetch(new Request("https://internal/low-apr-aggregate",{
+        method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({phase:"flush"})
+      }));
+      if(!response.ok)throw new Error("LOW APR alarm flush failed");
+      const result=await response.json();
+      if(result.ok!==true)throw new Error("LOW APR alarm flush rejected");
+    }
   }
 
   async fetch(request) {
@@ -194,6 +204,13 @@ export class WalletMonitor {
               }
             }
             await this.ctx.storage.put("low-apr-collected",[...rows.values()]);
+            if(typeof this.ctx.storage.setAlarm==="function"){
+              const when=Date.now()+10*60*1000;
+              const existing=typeof this.ctx.storage.getAlarm==="function"
+                ?await this.ctx.storage.getAlarm():null;
+              if(existing===null||existing===undefined||existing>when)
+                await this.ctx.storage.setAlarm(when);
+            }
             return Response.json({ok:true,queued:added});
           }
           if(phase!=="flush")
@@ -559,6 +576,7 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(r.ok){const s=await r.json(),saved=completedHistoryWallets(s.wallets);historyPending=new Set(wallets.filter(w=>!saved.has(w)));}
     }catch{/* existing scheduled path retries status */}
   }
+  let lowAprCollected=false;
   const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
@@ -578,6 +596,7 @@ async function runAll(env, route, tickMs=Date.now()) {
           if(!collected.ok)throw new Error("LOW APR collection failed");
           const result=await collected.json();
           if(result.ok!==true)throw new Error("LOW APR collection rejected");
+          lowAprCollected=true;
           delete body.lowAprAlerts;
         }catch(error){
           console.error("wallet_low_apr_collect_deferred",String(error?.message||"error").slice(0,140));
@@ -622,22 +641,25 @@ async function runAll(env, route, tickMs=Date.now()) {
           if(!collected.ok)throw new Error("LOW APR collection failed");
           const result=await collected.json();
           if(result.ok!==true)throw new Error("LOW APR collection rejected");
+          lowAprCollected=true;
         }catch(error){
           console.error("wallet_low_apr_collect_deferred",String(error?.message||"error").slice(0,140));
         }
       }
       delete row.lowAprAlerts;
     }
-    try{
-      const flushed=await coordinator.fetch("https://internal/low-apr-aggregate",{
-        method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({phase:"flush"})
-      });
-      if(!flushed.ok)throw new Error("LOW APR flush failed");
-      const result=await flushed.json();
-      if(result.ok!==true)throw new Error("LOW APR flush rejected");
-    }catch(error){
-      console.error("wallet_low_apr_flush_deferred",String(error?.message||"error").slice(0,140));
+    if(lowAprCollected){
+      try{
+        const flushed=await coordinator.fetch("https://internal/low-apr-aggregate",{
+          method:"POST",headers:{"content-type":"application/json"},
+          body:JSON.stringify({phase:"flush"})
+        });
+        if(!flushed.ok)throw new Error("LOW APR flush failed");
+        const result=await flushed.json();
+        if(result.ok!==true)throw new Error("LOW APR flush rejected");
+      }catch(error){
+        console.error("wallet_low_apr_flush_deferred",String(error?.message||"error").slice(0,140));
+      }
     }
   }
   return {ok:results.every(r=>r.ok),wallets:results};
