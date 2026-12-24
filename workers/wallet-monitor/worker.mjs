@@ -182,7 +182,7 @@ export class WalletMonitor {
               return Response.json({ok:false,error:"Invalid LOW APR collection"},{status:400});
             const saved=await this.ctx.storage.get("low-apr-collected")||[];
             const rows=new Map(saved.map(row=>[
-              wallet+":"+String(row.position?.id||""),row
+              String(row.wallet||"").toLowerCase()+":"+String(row.position?.id||""),row
             ]));
             let added=0;
             for(const alert of body.alerts){
