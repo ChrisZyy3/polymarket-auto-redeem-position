@@ -202,6 +202,20 @@ export function auditSnapshot(state) {
 
 const alertType = title => String(title || "unknown").replace(/^Polymarket\s*\u00b7\s*/, "").slice(0, 64);
 const auditLog = (event, wallet, details) => console.info(event, JSON.stringify({ wallet, ...details }));
+function extractLowAprAlerts(items, fallbackWallet) {
+  const pending=[], alerts=[];
+  for (const item of items || []) {
+    if (item?.lowAprAlert === true && Array.isArray(item.lowAprPositions)) {
+      alerts.push({
+        wallet:String(item.lowAprWallet || fallbackWallet || "").toLowerCase(),
+        positions:item.lowAprPositions
+      });
+    } else {
+      pending.push(item);
+    }
+  }
+  return {pending,alerts};
+}
 function safePushError(error) {
   const message = String(error?.message || "");
   return /^(HTTP [1-5][0-9]{2} from [a-zA-Z0-9.-]+|ServerChan rejected notification|WxPusher rejected notification|PUSH_URL secret is required|PUSH_URL must be a ServerChan3 HTTPS endpoint|No push provider secret is configured|Push providers failed: (?:serverchan|wxpusher)(?:, (?:serverchan|wxpusher))*)$/.test(message)
@@ -475,10 +489,13 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
       lastAlertType:pending.length?alertType(pending[pending.length-1].title):
         state.audit?.lastAlertType??null
     }};
+  let lowAprAlerts=[];
   if(eventMode&&marketScan&&!updated.positionRefreshNeededAt){
     try{
       const marketAlerts=await applyMarketAlerts(updated,env,fetcher,now,marketScan);
-      updated.pending.push(...marketAlerts);
+      const separated=extractLowAprAlerts(marketAlerts,user);
+      updated.pending.push(...separated.pending);
+      lowAprAlerts.push(...separated.alerts);
       updated.audit.alertsDetectedCount+=marketAlerts.length;
       if(marketAlerts.length){updated.audit.lastPollAlerts+=marketAlerts.length;
         updated.audit.lastAlertAt=now;updated.audit.lastAlertType=alertType(marketAlerts.at(-1).title);}
@@ -507,7 +524,7 @@ export async function pollActivityOnly(storage,env,fetcher,now,user,positionErro
   });
   const saved=eventMode?await storage.get("monitor"):null;
   return {initialized:false,paused:true,positionsStale:eventMode?Boolean(saved?.positionRefreshNeededAt||positionError):true,
-    activitySynced:true,activityAlerts:pending.length,
+    activitySynced:true,activityAlerts:pending.length,lowAprAlerts,
     pushesAccepted:delivery.accepted,pending:delivery.pending,
     activityCheckpoint:now,lastActivitySuccessAt:now,
     lastSuccessAt:state.lastSuccessAt??null,...diagnosis,
@@ -542,7 +559,11 @@ async function applyMarketAlerts(state,env,fetcher,now,scan){
   }
   if(lowEnabled){
     const item=lowApyMessage(walletLabel(state.user),low.raised,threshold,now);
-    if(item){item.desp+="\n\n> Mark 来自 Gamma outcomePrices；份数及成本来自最近一次实际钱包快照，非实时余额。";pending.push(item);}
+    if(item){
+      item.lowAprAlert=true;item.lowAprWallet=state.user;item.lowAprPositions=low.raised;
+      item.desp+="\n\n> Mark 来自 Gamma outcomePrices；份数及成本来自最近一次实际钱包快照，非实时余额。";
+      pending.push(item);
+    }
   }
   state.priceRiskTrackers=risks.trackers;state.marketRiskBasis="gamma-outcome-v1";
   state.lowApyState=low.state;
@@ -850,7 +871,10 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     : { state: state.lowApyState ?? null, raised: [], skipped: "disabled", checked: 0, errors: 0 };
   if(lowAprEnabled){
     const item = lowApyMessage(walletLabel(user), lowApy.raised, lowAprThreshold, now);
-    if(item)pending.push(item);
+    if(item){
+      item.lowAprAlert=true;item.lowAprWallet=user;item.lowAprPositions=lowApy.raised;
+      pending.push(item);
+    }
   }
   // Uses the same five-minute full snapshot. No extra Data API, CLOB or order calls.
   // When positions fail, no new plan overwrites the last known full snapshot.
@@ -865,6 +889,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
   }
   // Persist both detection state and outbox before sending. A crash cannot lose an alert.
   const alertCount = pending.length;
+  const lowAprBatch=extractLowAprAlerts(pending,user);
   // If a newly indexed fill has not yet appeared in holdings, allow one
   // delayed reconciliation read. Never infer shares or settlement from it.
   const deltas=new Map();
@@ -890,7 +915,7 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
       eventBaselineAt:state.eventBaselineAt??now,
       positionRefreshNeededAt:reconcile?now:null,
       positionRefreshNotBefore:reconcile?now+5*60:null}:{}),
-    pending: [...(state.pending || []), ...pending], lastSuccessAt: now,
+    pending: [...(state.pending || []), ...lowAprBatch.pending], lastSuccessAt: now,
     audit: {
       ...state.audit,
       lastPollAt: now,lastActivitySuccessAt:now,
@@ -925,5 +950,6 @@ export async function poll(storage, env, fetcher = fetch, now = Math.floor(Date.
     alerts: alertCount, pushesAccepted: delivery.accepted, pending: delivery.pending,
     deliveryDeferred: delivery.failed,checkedAt:now,
     lastSuccessAt:now, ...auditSnapshot(state),
-    ...(eventMode?{activitySynced:true,eventHealth:eventHealth(state,now)}:{}) };
+    ...(eventMode?{activitySynced:true,eventHealth:eventHealth(state,now)}:{}),
+    lowAprAlerts:lowAprBatch.alerts };
 }

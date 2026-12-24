@@ -82,12 +82,12 @@ const recovered = await inspectLowApy([recoveredPosition],low.state,now+3600,fet
 });
 assert.equal(recovered.state.tokens["1"].below,false,"rearm after Mark APR recovery");
 
-// Crossing below again after recovery should alert again.
+// Recovery does not bypass the 24-hour position cooldown.
 const again = await inspectLowApy([position],recovered.state,now+7200,fetchBook("0.98"),{
   thresholdPct:10,recoverPct:12,checkMinutes:30,cooldownHours:24,
   minUsd:5,timeoutMs:1000
 });
-assert.equal(again.raised.length,1);
+assert.equal(again.raised.length,0,"recovered positions still respect the 24-hour cooldown");
 
 // A CLOB outage must not suppress a Mark-APR opportunity-cost alert.
 const failingFetch=async url => {

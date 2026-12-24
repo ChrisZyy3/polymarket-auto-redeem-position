@@ -1,4 +1,5 @@
 import { poll, push, auditSnapshot, deliverPending, recordPollFailure, walletLabel } from "./monitor.mjs";
+import { lowApyMessage } from "./low-apy.mjs";
 import { walletPusdBalance } from "./notification.mjs";
 import { digestDate, digestWindow, composeDailyDigest,
   validDailySnapshots, enqueueDigest } from "./asset-digest.mjs";
@@ -56,6 +57,16 @@ export class WalletMonitor {
         .finally(() => { this.running = null; });
     }
     await this.running;
+    const collected=await this.ctx.storage.get("low-apr-collected");
+    if(Array.isArray(collected)&&collected.length){
+      const response=await this.fetch(new Request("https://internal/low-apr-aggregate",{
+        method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({phase:"flush"})
+      }));
+      if(!response.ok)throw new Error("LOW APR alarm flush failed");
+      const result=await response.json();
+      if(result.ok!==true)throw new Error("LOW APR alarm flush rejected");
+    }
   }
 
   async fetch(request) {
@@ -166,6 +177,104 @@ export class WalletMonitor {
         return Response.json({ok:false,error:"Digest enqueue failure"},{status:502});
       }
     }
+    // Shared LOW APR coordinator collects wallet alerts, merges identical outcome
+    // tokens, applies a portfolio-wide cooldown, and owns a durable push outbox.
+    if(url.pathname==="/low-apr-aggregate" && request.method==="POST"){
+      if(this.running)await this.running;
+      const job=(async()=>{
+        try{
+          const body=await request.json();
+          const phase=String(body.phase||"");
+          if(phase==="collect"){
+            const wallet=String(body.wallet||"").toLowerCase();
+            const configured=new Set(walletAddresses(this.env));
+            if(!configured.has(wallet)||!Array.isArray(body.alerts)||body.alerts.length>50)
+              return Response.json({ok:false,error:"Invalid LOW APR collection"},{status:400});
+            const saved=await this.ctx.storage.get("low-apr-collected")||[];
+            const rows=new Map(saved.map(row=>[
+              String(row.wallet||"").toLowerCase()+":"+String(row.position?.id||""),row
+            ]));
+            let added=0;
+            for(const alert of body.alerts){
+              for(const position of alert?.positions||[]){
+                const id=String(position?.id||"");
+                if(!/^\d{1,120}$/.test(id))continue;
+                rows.set(wallet+":"+id,{wallet,position});
+                added++;
+              }
+            }
+            await this.ctx.storage.put("low-apr-collected",[...rows.values()]);
+            if(typeof this.ctx.storage.setAlarm==="function"){
+              const when=Date.now()+10*60*1000;
+              const existing=typeof this.ctx.storage.getAlarm==="function"
+                ?await this.ctx.storage.getAlarm():null;
+              if(existing===null||existing===undefined||existing>when)
+                await this.ctx.storage.setAlarm(when);
+            }
+            return Response.json({ok:true,queued:added});
+          }
+          if(phase!=="flush")
+            return Response.json({ok:false,error:"Invalid LOW APR phase"},{status:400});
+          const now=Math.floor(Date.now()/1000);
+          const collected=await this.ctx.storage.get("low-apr-collected")||[];
+          if(!collected.length)return Response.json({ok:true,queued:0,suppressed:0});
+          const byWallet=new Map();
+          for(const row of collected){
+            let group=byWallet.get(row.wallet);
+            if(!group){group={wallet:row.wallet,positions:[]};byWallet.set(row.wallet,group);}
+            group.positions.push(row.position);
+          }
+          const merged=mergeLowAprPositions([...byWallet.values()]);
+          const cooldownHours=Number(this.env.LOW_APR_COOLDOWN_HOURS??this.env.LOW_APY_COOLDOWN_HOURS??24);
+          const cooldownSeconds=(Number.isFinite(cooldownHours)&&cooldownHours>=0?cooldownHours:24)*3600;
+          const previous=await this.ctx.storage.get("low-apr-cooldowns")||{};
+          const cooldowns={},accepted=[];
+          let suppressed=0;
+          for(const position of merged){
+            const last=Number(previous[position.id]||0);
+            if(last>0&&now-last<cooldownSeconds){suppressed++;cooldowns[position.id]=last;continue;}
+            accepted.push(position);
+            cooldowns[position.id]=now;
+          }
+          if(!accepted.length){
+            await this.ctx.storage.put("low-apr-cooldowns",cooldowns);
+            await this.ctx.storage.delete("low-apr-collected");
+            return Response.json({ok:true,queued:0,suppressed});
+          }
+          const labels=[...new Set(accepted.flatMap(position=>
+            position.walletPositions.map(row=>row.label)))];
+          const walletHeader=labels.length>1?"多钱包（"+labels.length+"个）":labels[0]||"钱包";
+          const threshold=Number(this.env.LOW_APR_THRESHOLD_PCT??this.env.LOW_APY_THRESHOLD_PCT??10);
+          const item=lowApyMessage(walletHeader,accepted,threshold,now);
+          if(!item)return Response.json({ok:true,queued:0,suppressed});
+          item.skipBalanceFooter=true;
+          let monitor=await this.ctx.storage.get("monitor");
+          if(!monitor)monitor={user:"_system_low_apr_v1",pending:[],audit:{pushCount:0,pushFailureCount:0}};
+          monitor.pending??=[];
+          monitor.pending.push(item);
+          monitor.audit??={};
+          monitor.audit.alertsDetectedCount=Number(monitor.audit.alertsDetectedCount||0)+1;
+          monitor.audit.lastAlertAt=now;
+          monitor.audit.lastAlertType="LOW COMBINED APR";
+          await this.ctx.storage.put("monitor",monitor);
+          await this.ctx.storage.put("low-apr-cooldowns",cooldowns);
+          await this.ctx.storage.delete("low-apr-collected");
+          const delivery=await deliverPending(this.ctx.storage,this.env,fetch,now,"low_apr_aggregate");
+          console.info("wallet_low_apr_aggregate",JSON.stringify({
+            at:now,wallets:labels.length,positions:accepted.length,suppressed,
+            accepted:delivery.accepted,pending:delivery.pending
+          }));
+          return Response.json({ok:true,queued:accepted.length,suppressed,
+            accepted:delivery.accepted,pending:delivery.pending});
+        }catch(error){
+          console.error("wallet_low_apr_aggregate_failed",String(error?.message||"error").slice(0,140));
+          return Response.json({ok:false,error:"LOW APR aggregation failed"},{status:502});
+        }
+      })();
+      this.running=job.finally(()=>{this.running=null});
+      return this.running;
+    }
+
     // Dedicated account-wide health coordinator uses its own DO ID and
     // independently persisted outbox. It must not share per-wallet checkpoints
     // or the daily-digest coordinator's storage.
@@ -393,6 +502,52 @@ function instance(env, wallet) {
   return env.MONITOR.get(env.MONITOR.idFromName(wallet));
 }
 
+function mergeLowAprPositions(walletRows) {
+  const grouped=new Map();
+  for(const row of walletRows||[]){
+    const wallet=String(row.wallet||"").toLowerCase();
+    const label=walletLabel(wallet);
+    for(const position of row.positions||[]){
+      const id=String(position?.id||"");
+      const size=Number(position?.size);
+      if(!/^\d{1,120}$/.test(id)||!Number.isFinite(size)||size<=0)continue;
+      let item=grouped.get(id);
+      if(!item){
+        item={...position,id,_wallets:new Map()};
+        grouped.set(id,item);
+      }
+      let detail=item._wallets.get(wallet);
+      if(!detail){
+        detail={wallet,label,size:0,markPositionValueUsd:0,cost:0,costSize:0};
+        item._wallets.set(wallet,detail);
+      }
+      detail.size+=size;
+      const value=Number(position.markPositionValueUsd);
+      detail.markPositionValueUsd+=Number.isFinite(value)&&value>=0
+        ?value:size*Number(position.markPrice||0);
+      const avg=Number(position.avgPrice);
+      if(position.avgPrice!==null&&position.avgPrice!==undefined&&Number.isFinite(avg)){
+        detail.cost+=size*avg;
+        detail.costSize+=size;
+      }
+    }
+  }
+  return [...grouped.values()].map(item=>{
+    const walletPositions=[...item._wallets.values()].map(row=>({
+      label:row.label,size:row.size,markPositionValueUsd:row.markPositionValueUsd,
+      avgPrice:row.costSize>0?row.cost/row.costSize:null
+    }));
+    const size=walletPositions.reduce((sum,row)=>sum+row.size,0);
+    const positionValue=walletPositions.reduce((sum,row)=>sum+row.markPositionValueUsd,0);
+    const costRows=[...item._wallets.values()];
+    const cost=costRows.reduce((sum,row)=>sum+row.cost,0);
+    const costSize=costRows.reduce((sum,row)=>sum+row.costSize,0);
+    const {_wallets,...position}=item;
+    return {...position,size,markPositionValueUsd:positionValue,
+      avgPrice:costSize>0?cost/costSize:null,walletPositions};
+  }).sort((a,b)=>a.combinedAprPct-b.combinedAprPct);
+}
+
 // Oldest attempt first, rotating ties. A permanently limited wallet must not
 // monopolize all recovery probes; activity-only deferrals do not count as attempts.
 export function orderWalletPolls(wallets, health, tickMs=Date.now()) {
@@ -421,6 +576,7 @@ async function runAll(env, route, tickMs=Date.now()) {
       if(r.ok){const s=await r.json(),saved=completedHistoryWallets(s.wallets);historyPending=new Set(wallets.filter(w=>!saved.has(w)));}
     }catch{/* existing scheduled path retries status */}
   }
+  let lowAprCollected=false;
   const runWallet = async (wallet, requestedRoute=route) => {
     try {
       const response = await instance(env, wallet).fetch(
@@ -430,6 +586,22 @@ async function runAll(env, route, tickMs=Date.now()) {
         { method: ["status","health","auto-sell-plans"].includes(requestedRoute) ? "GET" : "POST" }
       );
       const body = await response.json();
+      if(requestedRoute==="poll"&&Array.isArray(body.lowAprAlerts)&&body.lowAprAlerts.length){
+        try{
+          const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_low_apr_v1"));
+          const collected=await coordinator.fetch("https://internal/low-apr-aggregate",{
+            method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({phase:"collect",wallet,alerts:body.lowAprAlerts})
+          });
+          if(!collected.ok)throw new Error("LOW APR collection failed");
+          const result=await collected.json();
+          if(result.ok!==true)throw new Error("LOW APR collection rejected");
+          lowAprCollected=true;
+          delete body.lowAprAlerts;
+        }catch(error){
+          console.error("wallet_low_apr_collect_deferred",String(error?.message||"error").slice(0,140));
+        }
+      }
       return { wallet, ...body, ok: response.ok && body.ok !== false };
     } catch (error) {
       console.error("Wallet " + route + " request failed for " + wallet,
@@ -457,6 +629,39 @@ async function runAll(env, route, tickMs=Date.now()) {
       }
     }
   } else results=await Promise.all(wallets.map(wallet=>runWallet(wallet)));
+  if(route==="poll"){
+    const coordinator=env.MONITOR.get(env.MONITOR.idFromName("_system_low_apr_v1"));
+    for(const row of results){
+      if(Array.isArray(row.lowAprAlerts)&&row.lowAprAlerts.length){
+        try{
+          const collected=await coordinator.fetch("https://internal/low-apr-aggregate",{
+            method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({phase:"collect",wallet:row.wallet,alerts:row.lowAprAlerts})
+          });
+          if(!collected.ok)throw new Error("LOW APR collection failed");
+          const result=await collected.json();
+          if(result.ok!==true)throw new Error("LOW APR collection rejected");
+          lowAprCollected=true;
+        }catch(error){
+          console.error("wallet_low_apr_collect_deferred",String(error?.message||"error").slice(0,140));
+        }
+      }
+      delete row.lowAprAlerts;
+    }
+    if(lowAprCollected){
+      try{
+        const flushed=await coordinator.fetch("https://internal/low-apr-aggregate",{
+          method:"POST",headers:{"content-type":"application/json"},
+          body:JSON.stringify({phase:"flush"})
+        });
+        if(!flushed.ok)throw new Error("LOW APR flush failed");
+        const result=await flushed.json();
+        if(result.ok!==true)throw new Error("LOW APR flush rejected");
+      }catch(error){
+        console.error("wallet_low_apr_flush_deferred",String(error?.message||"error").slice(0,140));
+      }
+    }
+  }
   return {ok:results.every(r=>r.ok),wallets:results};
 }
 

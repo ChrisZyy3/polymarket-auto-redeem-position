@@ -208,7 +208,7 @@ export async function inspectLowApy(positions, previous, now, fetcher=fetch, con
       combinedAprPct
     };
 
-    if (below && (!priorBelow || canRepeat)) {
+    if (below && canRepeat) {
       entry.lastAlertAt = now;
       const size = Number(p.size);
       let bid = null;
@@ -314,6 +314,13 @@ export function lowApyMessage(walletLabel, raised, thresholdPct, now) {
       "",
       "- 当前持仓：" + a.size.toLocaleString("en-US",{maximumFractionDigits:8}) + " 份",
       a.avgPrice != null ? "- 买入均价：" + pr(a.avgPrice) : "",
+      ...(Array.isArray(a.walletPositions) && a.walletPositions.length > 1
+        ? ["- 分钱包持仓：", ...a.walletPositions.map(w =>
+          "  - " + safe(w.label) + "：" +
+          Number(w.size).toLocaleString("en-US",{maximumFractionDigits:8}) +
+          " 份，持仓价值 " + usd(w.markPositionValueUsd) +
+          (w.avgPrice != null ? "，均价 " + pr(w.avgPrice) : ""))]
+        : []),
       "- 预计结束：" + safe(a.endDate || "暂无数据"),
       ""
     );
