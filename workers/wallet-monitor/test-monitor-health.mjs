@@ -185,3 +185,41 @@ assert.equal(batches[0].wallets.length,3);
 assert(batches[0].wallets.every(w=>w.initialized===true),
   "successful non-baseline polls are initialized wallet states for recovery");
 console.log("Passed: account coordinator receives correct wallet initialization semantics");
+
+
+// Split/event-driven health: a short failure never generates a push; timing
+// is tracked per wallet and each independent data stream.
+const base=100000;
+const splitRow=(wallet,bad=[])=>row(wallet,{eventActivitySuccesses:3,
+  eventHealth:Object.fromEntries(["activity","position","market"].map(k=>[k,!bad.includes(k)]))});
+const healthySplit=[splitRow(A),splitRow(B),splitRow(C)];
+const activityBad=[splitRow(A,["activity"]),splitRow(B),splitRow(C)];
+const marketBad=[splitRow(A,["market"]),splitRow(B),splitRow(C)];
+let pending=healthTransition(null,activityBad,base);
+assert.equal(pending.event,null);
+assert.equal(healthTransition(pending.state,activityBad,base+3599).event,null);
+const switched=healthTransition(pending.state,marketBad,base+3600);
+assert.equal(switched.event,null,"different component cannot inherit previous failure age");
+assert.equal(healthTransition(switched.state,marketBad,base+7199).event,null);
+const warned=healthTransition(pending.state,activityBad,base+3600);
+assert.equal(warned.event,"warning");
+assert.equal(warned.affected.length,1);
+assert.equal(healthTransition(warned.state,activityBad,base+3600+86400).event,null,"ongoing incident never repeats");
+const recoveredSplit=healthTransition(warned.state,healthySplit,base+3900);
+assert.equal(recoveredSplit.event,"recovery");
+pending=healthTransition(recoveredSplit.state,activityBad,base+4200);
+const suppressed=healthTransition(pending.state,activityBad,base+7800);
+assert.equal(suppressed.event,null,"split alert cooldown is 24 hours");
+assert.equal(suppressed.state.active,true);
+assert.equal(healthTransition(suppressed.state,activityBad,base+3600+86400-1).event,null);
+assert.equal(healthTransition(suppressed.state,activityBad,base+3600+86400).event,"warning");
+assert.equal(healthTransition(suppressed.state,healthySplit,base+8100).event,null,"no recovery push for silent incident");
+const transient=healthTransition(null,activityBad,base);
+const cleared=healthTransition(transient.state,healthySplit,base+300);
+assert.equal(cleared.event,null);
+const restarted=healthTransition(cleared.state,activityBad,base+3600);
+assert.equal(restarted.event,null,"healthy check resets failure timer");
+assert.equal(healthTransition(restarted.state,activityBad,base+7200).event,"warning");
+const otherWallet=healthTransition(transient.state,[splitRow(A),splitRow(B,["activity"]),splitRow(C)],base+3600);
+assert.equal(otherWallet.event,null,"different wallet cannot inherit failure age");
+console.log("Passed: split monitor 60-minute per-stream debounce, 24-hour cooldown, no transient/silent recovery push");
