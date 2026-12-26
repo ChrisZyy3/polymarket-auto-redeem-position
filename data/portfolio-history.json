@@ -3864,6 +3864,42 @@
       "positionsValue": 434803.4733,
       "availableBalance": 6157.09,
       "positionCount": 27
+    },
+    {
+      "recordedAt": "2026-12-26T00:00:43.000Z",
+      "address": "0x9f7eb5bc88342f01d18754be0439fad79ec282ce",
+      "totalBalance": 36518.7441,
+      "captureWindow": {
+        "startedAt": "2026-12-26T00:00:43.000Z",
+        "endedAt": "2026-12-26T00:00:45.719Z"
+      },
+      "positionsValue": 36475.0741,
+      "availableBalance": 43.67,
+      "positionCount": 2
+    },
+    {
+      "recordedAt": "2026-12-26T00:25:43.000Z",
+      "address": "0x24816c037cdc2c9bd979e69d777541cf560a9b79",
+      "totalBalance": 65023.2365,
+      "captureWindow": {
+        "startedAt": "2026-12-26T00:25:43.000Z",
+        "endedAt": "2026-12-26T00:25:45.552Z"
+      },
+      "positionsValue": 64993.2365,
+      "availableBalance": 30,
+      "positionCount": 8
+    },
+    {
+      "recordedAt": "2026-12-26T00:30:43.000Z",
+      "address": "0x052f4191cd324a348835a846d34df5b0061e53fb",
+      "totalBalance": 440896.4861,
+      "captureWindow": {
+        "startedAt": "2026-12-26T00:30:43.000Z",
+        "endedAt": "2026-12-26T00:30:45.185Z"
+      },
+      "positionsValue": 432050.4061,
+      "availableBalance": 8846.08,
+      "positionCount": 25
     }
   ]
 }
