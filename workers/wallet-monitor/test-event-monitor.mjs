@@ -49,7 +49,11 @@ await assert.rejects(readHeldMarkets([p],async()=>Response.json([market(false,["
 await assert.rejects(readHeldMarkets([{...p,asset:"777"}],async()=>Response.json([market()])),/Held token not found/);
 const split=healthTransition(null,[{wallet,initialized:true,lastSuccessAt:now,eventActivitySuccesses:3,eventHealth:{activity:true,position:true,market:true}}],now+3600);
 assert.equal(split.event,null);
-assert.equal(healthTransition(split.state,[{wallet,initialized:true,eventActivitySuccesses:3,eventHealth:{activity:true,position:false,market:true}}],now+3900).event,"warning");
+const splitBad=[{wallet,initialized:true,eventActivitySuccesses:3,eventHealth:{activity:true,position:false,market:true}}];
+const splitPending=healthTransition(split.state,splitBad,now+3900);
+assert.equal(splitPending.event,null);
+assert.equal(healthTransition(splitPending.state,splitBad,now+7499).event,null);
+assert.equal(healthTransition(splitPending.state,splitBad,now+7500).event,"warning");
 
 // End-to-end monitor using in-memory Durable Objects and controlled upstream
 // responses. No wallet credentials, live provider requests, or real pushes.

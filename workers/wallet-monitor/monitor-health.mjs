@@ -7,6 +7,8 @@ export const DEFAULT_HEALTH_CONFIG = Object.freeze({
   rateLimitSeconds:60*60,
   recoverSuccesses:3,
   cooldownSeconds:6*60*60,
+  splitDegradedSeconds:60*60,
+  splitCooldownSeconds:24*60*60,
   healthyMaxAgeSeconds:20*60
 });
 
@@ -32,8 +34,27 @@ export function healthTransition(previous, rows, now, overrides={}) {
   const split=list.some(row=>row.eventHealth);
   const componentHealthy=row=>row.initialized===true&&row.eventHealth?.activity===true&&
     row.eventHealth?.position===true&&row.eventHealth?.market===true;
+  // Event-driven health flags are deliberately sensitive for /health. For
+  // push notifications require a continuously unhealthy *same* data stream
+  // for an hour, independently for each wallet. Do not combine short failures
+  // across wallets/components or change the public health checks.
+  const priorSince=old.splitDegradedSince||{};
+  const splitDegradedSince=Object.create(null);
+  const cooldown=split?Math.max(conf.cooldownSeconds,conf.splitCooldownSeconds):conf.cooldownSeconds;
   const degraded = list.filter(row=>{
-    if(split)return !componentHealthy(row);
+    if(split){
+      const previous=priorSince[row.wallet]||{};
+      const since=Object.create(null);
+      let actionable=false;
+      for(const key of ["activity","position","market"]){
+        if(row.initialized===true&&row.eventHealth?.[key]===true)continue;
+        const start=valid(previous[key])&&Number(previous[key])<=now?Number(previous[key]):now;
+        since[key]=start;
+        if(now-start>=conf.splitDegradedSeconds)actionable=true;
+      }
+      if(Object.keys(since).length)splitDegradedSince[row.wallet]=since;
+      return actionable;
+    }
     if (!row.initialized) return false;
     const failures=Number(row.consecutivePollFailures||0);
     if(failures<=0)return false;
@@ -51,7 +72,7 @@ export function healthTransition(previous, rows, now, overrides={}) {
     Number(row.consecutivePollSuccesses||0)>=conf.recoverSuccesses &&
     valid(row.lastSuccessAt) &&
     now-Number(row.lastSuccessAt)<=conf.healthyMaxAgeSeconds);
-  const next={...old,lastTick:now};
+  const next={...old,lastTick:now,splitDegradedSince};
   let event=null;
   let affected=degraded;
   if(old.active){
@@ -70,10 +91,10 @@ export function healthTransition(previous, rows, now, overrides={}) {
         ...(Array.isArray(old.affectedWallets)?old.affectedWallets:[]),
         ...degraded.map(r=>r.wallet)
       ])];
-      // If the initial warning was suppressed by the 6h cooldown, send one
+      // If the initial warning was suppressed by the alert cooldown, send one
       // consolidated notice only if the outage is still present after cooldown.
       if(!old.notified && degraded.length &&
-          (!valid(old.lastAlertAt)||now-old.lastAlertAt>=conf.cooldownSeconds)){
+          (!valid(old.lastAlertAt)||now-old.lastAlertAt>=cooldown)){
         next.notified=true;
         next.lastAlertAt=now;
         event="warning";
@@ -83,7 +104,7 @@ export function healthTransition(previous, rows, now, overrides={}) {
     next.active=true;
     next.startedAt=now;
     next.affectedWallets=degraded.map(r=>r.wallet);
-    const allowed=!valid(old.lastAlertAt)||now-old.lastAlertAt>=conf.cooldownSeconds;
+    const allowed=!valid(old.lastAlertAt)||now-old.lastAlertAt>=cooldown;
     next.notified=allowed;
     if(allowed){
       next.lastAlertAt=now;
