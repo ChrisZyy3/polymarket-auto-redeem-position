@@ -584,3 +584,70 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
 .ui-performance-detail-grid dt { font-size:11px;color:var(--ui-muted);line-height:1.4; }
 .ui-performance-detail-grid dd { color:var(--ui-foreground);font-size:13px;font-weight:600;overflow-wrap:anywhere;margin-top:4px; }
 @media(max-width:767px) { .ui-performance-footer { padding-inline:12px; } .ui-performance-detail-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Quiet finance dashboard: hierarchy, not decoration.
+   Scope to single-wallet and all-accounts views; leave order tickets and other
+   workspaces' shared styles intact. */
+.ui-portfolio-dashboard :is(.ui-card-kpis,.ui-position-workspace,.ui-collapsible-card:not(.ui-card-account):not(.ui-card-performance):not(.ui-risk-panel)) { border-radius: 8px; }
+.ui-portfolio-dashboard .ui-page-header { padding: 4px 0 14px; border-bottom: 1px solid var(--ui-line); margin-bottom: 16px; }
+.ui-portfolio-dashboard .ui-page-title { font-size: 26px; font-weight: 650; letter-spacing: -.035em; }
+.ui-portfolio-dashboard .ui-card-account,
+.ui-portfolio-dashboard .ui-card-performance,
+.ui-portfolio-dashboard .ui-risk-panel {
+  background: transparent; border: 0; border-bottom: 1px solid var(--ui-line); border-radius: 0;
+}
+.ui-portfolio-dashboard :is(.ui-card-account,.ui-card-performance,.ui-risk-panel) > .ui-card-header {
+  border-bottom: 0; padding-inline: 0; min-height: 40px;
+}
+.ui-portfolio-dashboard .ui-card-header > h2 { font-size: 15px; font-weight: 650; }
+.ui-portfolio-dashboard .ui-card-account .ui-account-main { padding: 4px 16px 14px 0; }
+.ui-portfolio-dashboard .ui-account-settings { background: transparent; border-radius: 0; padding: 4px 0 14px 16px; }
+.ui-portfolio-dashboard .ui-account-wallet { padding-top: 10px; margin-top: 10px; }
+.ui-portfolio-dashboard .ui-setting-details { color: var(--ui-muted); font-size: 12px; line-height: 1.5; }
+.ui-portfolio-dashboard .ui-setting-details summary { cursor: pointer; min-height: 28px; padding-block: 5px; }
+.ui-portfolio-dashboard .ui-setting-details p { margin-top: 4px; }
+.ui-portfolio-dashboard .ui-card-kpis { margin-top: 20px; }
+.ui-portfolio-dashboard .ui-card-kpis .ui-kpi-grid { grid-template-columns: minmax(0,1.5fr) repeat(2,minmax(0,1fr)) minmax(0,1.2fr); }
+.ui-portfolio-dashboard .ui-kpi-cell { min-height: 94px; padding: 14px 16px; border-radius: 0; }
+.ui-portfolio-dashboard .ui-kpi-cell[data-primary="true"] { background: transparent; }
+.ui-portfolio-dashboard .ui-kpi-cell:hover { border-color: var(--ui-line); }
+.ui-portfolio-dashboard .ui-kpi-label { min-height: 26px; align-items: center; }
+.ui-portfolio-dashboard .ui-kpi-value { font-size: clamp(18px, 1.5vw, 23px); font-weight: 600; }
+.ui-portfolio-dashboard .ui-kpi-cell[data-primary="true"] .ui-kpi-value { font-size: clamp(22px, 2.3vw, 34px); font-weight: 650; }
+.ui-portfolio-dashboard .ui-card-performance .ui-history-metric { padding: 10px 16px 14px; }
+.ui-portfolio-dashboard .ui-card-performance .ui-history-metric:first-of-type { padding-inline-start: 0; }
+.ui-portfolio-dashboard .ui-card-performance .ui-history-metric:last-of-type { padding-inline-end: 0; }
+.ui-portfolio-dashboard .ui-performance-footer { padding-inline: 0; }
+.ui-portfolio-dashboard .ui-risk-panel > .ui-collapse-body { padding: 4px 0 14px; }
+.ui-portfolio-dashboard .ui-risk-grid { margin-top: 10px; }
+.ui-portfolio-dashboard .ui-position-workspace { margin-top: 24px; }
+.ui-portfolio-dashboard .ui-position-count { font-size: 13px; font-weight: 500; color: var(--ui-muted); }
+.ui-portfolio-dashboard .ui-section-toolbar { padding: 13px 16px; }
+.ui-portfolio-dashboard .ui-position-filters { gap: 10px 16px; padding: 10px 16px; }
+.ui-portfolio-dashboard .ui-filter-chip { border-color: transparent; border-radius: 4px; padding-inline: 8px; }
+.ui-portfolio-dashboard .ui-filter-chip:hover { background: var(--ui-hover); }
+.ui-portfolio-dashboard .ui-filter-chip[aria-pressed="true"] { background: var(--ui-surface-deep); border-color: var(--ui-line-strong); }
+.ui-portfolio-dashboard .ui-filter-chip:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.ui-portfolio-dashboard .ui-account-item { border: 0; border-inline-start: 1px solid var(--ui-line); border-radius: 0; padding: 4px 12px; }
+.ui-portfolio-dashboard .ui-account-item:first-child { border-inline-start: 0; padding-inline-start: 0; }
+@media (max-width: 767px) {
+  .ui-portfolio-dashboard .ui-page-header { gap: 10px; padding-bottom: 12px; margin-bottom: 10px; }
+  .ui-portfolio-dashboard .ui-page-title { font-size: 23px; }
+  .ui-portfolio-dashboard .ui-card-account .ui-account-main { padding: 2px 0 12px; }
+  .ui-portfolio-dashboard .ui-account-settings { padding: 12px 0; }
+  .ui-portfolio-dashboard .ui-card-kpis { margin-top: 16px; }
+  .ui-portfolio-dashboard .ui-card-kpis .ui-kpi-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ui-portfolio-dashboard .ui-kpi-cell { min-height: 82px; padding: 10px 12px; }
+  .ui-portfolio-dashboard .ui-kpi-value { font-size: clamp(17px, 5vw, 22px); }
+  .ui-portfolio-dashboard .ui-kpi-cell[data-primary="true"] .ui-kpi-value { font-size: clamp(20px, 6vw, 28px); }
+  .ui-portfolio-dashboard .ui-card-performance .ui-history-metric { padding: 10px 12px; }
+  .ui-portfolio-dashboard .ui-card-performance .ui-history-metric:nth-of-type(odd) { padding-inline-start: 0; }
+  .ui-portfolio-dashboard .ui-card-performance .ui-history-metric:nth-of-type(even) { padding-inline-end: 0; }
+  .ui-portfolio-dashboard .ui-position-filters { padding: 10px 12px; gap: 6px; }
+  .ui-portfolio-dashboard .ui-filter-options { gap: 3px; }
+  .ui-portfolio-dashboard .ui-filter-chip { min-height: 36px; padding-inline: 7px; }
+  .ui-portfolio-dashboard .ui-section-toolbar { padding: 12px; }
+  .ui-portfolio-dashboard .ui-position-workspace { margin-top: 20px; }
+  .ui-portfolio-dashboard .ui-account-item { border-inline-start: 0; border-bottom: 1px solid var(--ui-line); padding: 10px 0; }
+  .ui-portfolio-dashboard .ui-account-item:last-child { border-bottom: 0; }
+}

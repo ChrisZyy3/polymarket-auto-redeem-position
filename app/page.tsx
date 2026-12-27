@@ -16,16 +16,8 @@ import {
   Info,
   Loader2,
   Search,
-  Wallet,
-  DollarSign,
-  TrendingUp,
-  Percent,
-  Activity,
   AlertTriangle,
   X,
-  Zap,
-  CalendarClock,
-  Database,
   Languages,
   ChevronDown,
   ChevronUp,
@@ -1063,7 +1055,7 @@ export default function Home() {
       : (isEnglish ? "Enter a wallet address and click Analyze." : "请输入钱包地址并点击查询分析，查看仓位数据。");
 
   return (
-    <main id="main-content" className="ui-main ui-workspace relative z-10 mx-auto w-full">
+    <main id="main-content" className="ui-main ui-workspace ui-portfolio-dashboard relative z-10 mx-auto w-full">
       
       {/* 
         * Dashboard Header Brand & Description
@@ -1071,18 +1063,9 @@ export default function Home() {
         */}
       <div className="ui-hero ui-page-header flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="ui-eyebrow mb-2">
-            <span className="ui-brand-icon"><Zap className="h-4 w-4" aria-hidden="true"/></span>
-            Polymarket · Portfolio
-          </div>
           <h1 className="ui-page-title text-balance">
-            {isEnglish ? "Portfolio overview" : "持仓收益概览"}
+            {isEnglish ? "Portfolio" : "持仓收益"}
           </h1>
-          <p className="ui-page-description mt-1 max-w-2xl">
-            {isEnglish
-              ? "Estimate annualized returns to settlement at current prices, and flag low-APR, losing, and redeemable positions."
-              : "按当前价格计算到期年化，快速识别低 APR、亏损和可赎回仓位。"}
-          </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
         <a href="/accounts" className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"All Accounts":"全部账户"}</a>
@@ -1116,25 +1099,21 @@ export default function Home() {
         * Search Bar & Configurations Container
         * 地址检索框与年化告警阈值调节面板
         */}
-      <CollapsibleCard cardId="portfolio.account" title={isEnglish?"Account workspace":"账户工作区"} language={language} summary={address.trim()?shortenAddress(address.trim())+" · "+holdAprThreshold+"%":holdAprThreshold+"%"} className="ui-card-account">
+      <CollapsibleCard cardId="portfolio.account" title={isEnglish?"Wallet & settings":"钱包与设置"} language={language} summary={address.trim()?shortenAddress(address.trim())+" · "+holdAprThreshold+"%":holdAprThreshold+"%"} className="ui-card-account">
       <section className="ui-account-grid" aria-label={isEnglish?"Account workspace":"账户工作区"}>
         
         {/* Search Address Input Card / 钱包地址查询输入卡片 */}
         <div className="ui-account-main min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="ui-section-label flex items-center gap-2">
-              <Wallet className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-              {isEnglish ? "Wallet analysis" : "账户检索与分析"}
-            </h2>
-            {(data || loading) && (
+          {(data || loading) && (
+          <div className="mb-2 flex flex-wrap items-center gap-2">
               <span role="status" aria-live="polite" className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
                 {loading
                   ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none text-cyan-400" aria-hidden="true" />
                   : <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
                 {fetchedAtLabel}
               </span>
-            )}
           </div>
+          )}
           <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2.5" aria-busy={loading}>
             <div className="relative min-w-[200px] flex-[1_1_280px]">
               <label htmlFor="wallet-address" className="sr-only">{isEnglish ? "EVM wallet address" : "EVM 钱包地址"}</label>
@@ -1218,17 +1197,11 @@ export default function Home() {
 
         {/* Global Warnings Parameter Card / 报警参数面板卡片 */}
         <div className="ui-account-settings min-w-0">
-          <h2 className="ui-section-label mb-3 flex items-center gap-2">
-            <Percent className="h-4 w-4 text-indigo-300" aria-hidden="true" />
-            {isEnglish ? "Hold APR threshold" : "继续持有 APR 警报阈值"}
-          </h2>
-          <div className="flex flex-col gap-3">
-            <label htmlFor="hold-apr-threshold" className="text-xs leading-5 text-slate-400">
-              {isEnglish
-                ? "Combined holding APR watch threshold and default SELL target Mark APR (different bases). Per-position SELL overrides stay unchanged. Cloudflare alerts use a separate 10% threshold."
-                : "综合持有 APR 预警线，同时作为 SELL 目标 Mark APR 默认值（口径不同）。单仓自定义不变；Cloudflare 独立阈值为 10%。"}
-            </label>
-            <div className="relative mt-1">
+          <label htmlFor="hold-apr-threshold" className="ui-section-label block mb-2">
+            {isEnglish ? "Hold APR threshold" : "持有 APR 预警线"}
+          </label>
+          <div className="flex flex-col gap-2">
+            <div className="relative">
               <input
                 id="hold-apr-threshold"
                 name="holdAprThreshold"
@@ -1243,6 +1216,12 @@ export default function Home() {
               />
               <span aria-hidden="true" className="pointer-events-none absolute right-4 top-3 text-sm font-bold text-indigo-300">%</span>
             </div>
+            <details className="ui-setting-details">
+              <summary>{isEnglish ? "Threshold details" : "阈值说明"}</summary>
+              <p>{isEnglish
+                ? "Combined holding APR watch threshold and default SELL target Mark APR (different bases). Per-position SELL overrides stay unchanged. Cloudflare alerts use a separate 10% threshold."
+                : "综合持有 APR 预警线，同时作为 SELL 目标 Mark APR 默认值（口径不同）。单仓自定义不变；Cloudflare 独立阈值为 10%。"}</p>
+            </details>
           </div>
         </div>
       </section>
@@ -1272,26 +1251,22 @@ export default function Home() {
               primary
               label={isEnglish ? "Total portfolio value" : "资产总价值"}
               value={formatUsd(data?.summary.totalBalance)}
-              icon={<DollarSign className="h-4 w-4 text-cyan-400" />}
               tooltip={isEnglish ? "Available balance + current position value" : "总余额 + 仓位当前市值总和"}
             />
             <SummaryCard
               label={isEnglish ? "Available balance" : "链上可用余额"}
               value={formatUsd(data?.summary.availableBalance)}
-              icon={<Wallet className="h-4 w-4 text-emerald-400" />}
               tooltip={isEnglish ? "On-chain pUSD balance, before accounting for open BUY orders" : "链上 pUSD 余额，尚未扣除未成交 BUY 挂单占用"}
             />
             <SummaryCard
               label={isEnglish ? "Position value" : "当前持仓市值"}
               value={formatUsd(data?.summary.totalValue)}
-              icon={<Activity className="h-4 w-4 text-indigo-400" />}
               tooltip={isEnglish ? "Current market value of all positions" : "用户当前所有未结算的持仓当前市价总价值"}
             />
             <SummaryCard
               primary
               label={isEnglish ? "Weighted combined hold APR" : "加权综合持有 APR"}
               value={data ? formatPercent(data.summary.avgHoldApr) : "—"}
-              icon={<TrendingUp className="h-4 w-4 text-fuchsia-400" />}
               tooltip={isEnglish ? "Known active-position APRs weighted by market value. Unknown rates are excluded; see data coverage below." : "按已知 APR 的未赎回仓位市值加权；未知 APR 不按零计算，覆盖比例见风险面板。奖励仅计入已确认资格。"}
             />
 
@@ -1321,7 +1296,6 @@ export default function Home() {
             isEnglish,
             portfolioHistory?.metrics.annualizedSinceStart,
           ) : emptyMetricValue}
-          icon={<Database className="h-4 w-4 text-cyan-400" />}
         />
         <HistoryMetric
           label={isEnglish ? "Change vs yesterday" : "较昨日变化"}
@@ -1332,7 +1306,6 @@ export default function Home() {
           ) : emptyMetricValue}
           tooltip={[yesterdayRecordedAt ? formatShanghaiReference(yesterdayRecordedAt, language) : null, historyReference, dailyHistoryHint, historyHint].filter(Boolean).join(" · ")}
           note={data ? (!portfolioHistory ? (isEnglish ? "History read unavailable" : "历史数据读取失败") : portfolioHistory.metrics.change1d == null ? (isEnglish ? "Daily reference unavailable" : "今日或昨日数据不足") : historyReference ? (isEnglish ? `Snapshot: ${historyReference}` : `快照：${historyReference}`) : undefined) : undefined}
-          icon={<CalendarClock className="h-4 w-4 text-slate-400" />}
         />
         <HistoryMetric
           label={isEnglish ? `${sevenDay.days}-day change` : `${sevenDay.days} 日变化 / 年化`}
@@ -1344,7 +1317,6 @@ export default function Home() {
             isEnglish,
             portfolioHistory?.metrics.annualized7d,
           ) : emptyMetricValue}
-          icon={<CalendarClock className="h-4 w-4 text-amber-400" />}
         />
         <HistoryMetric
           label={isEnglish ? `${thirtyDay.days}-day change` : `${thirtyDay.days} 日变化 / 年化`}
@@ -1356,7 +1328,6 @@ export default function Home() {
             isEnglish,
             portfolioHistory?.metrics.annualized30d,
           ) : emptyMetricValue}
-          icon={<CalendarClock className="h-4 w-4 text-indigo-400" />}
         />
         </div>
         {portfolioHistory?.metrics.cashFlow && <CashFlowDetails info={portfolioHistory.metrics.cashFlow} isEnglish={isEnglish}/>}
@@ -1379,15 +1350,13 @@ export default function Home() {
         <div className="ui-section-toolbar flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h2 className="ui-section-title flex items-center gap-2">
-              <Activity className="h-5 w-5 text-cyan-400" aria-hidden="true" />
-              {isEnglish ? "Positions & Trading" : "仓位与交易"}
+              {isEnglish ? "Positions" : "持仓明细"}
+              <span className="ui-position-count ui-number">{positions.length}</span>
             </h2>
             <div className="ui-position-expanded-only">
-            <p className="mt-1 text-xs leading-5 text-slate-400">
-              {isEnglish
-                ? "One position table. Switch between performance and SELL planning; signing always requires a fresh review."
-                : "同一张仓位表可切换收益与卖出规划；真实下单必须逐笔重新审核。"}
-            </p>
+            {tradeMode==='sell'&&<p className="mt-1 text-xs leading-5 text-slate-400">
+              {isEnglish ? "Signing always requires a fresh review." : "真实下单必须逐笔重新审核。"}
+            </p>}
             {data && (
               <p className="mt-1 text-[11px] leading-5 text-slate-500">
                 {dailyPositionHistory?.status === "ok" && dailyPositionHistory.recordedAt
@@ -1424,9 +1393,6 @@ export default function Home() {
               className="ui-button-secondary px-3 py-2 text-xs disabled:cursor-not-allowed ui-position-expanded-only">
               {isEnglish?"Order center":"订单中心"} · {clobSnapshot.orders?.length??"—"}
             </button>
-            <span className="ui-pill">
-              {isEnglish ? `${positions.length} positions` : `${positions.length} 个仓位`}
-            </span>
             {lowAprCount > 0 && (
               <span className="ui-pill ui-pill-warn">
                 {isEnglish ? `${lowAprCount} below APR threshold` : `${lowAprCount} 个低 APR`}
@@ -1862,13 +1828,11 @@ function formatHistoryChange(
 function HistoryMetric({
   label,
   value,
-  icon,
   tooltip,
   note,
 }: {
   label: string;
   value: string;
-  icon: React.ReactNode;
   tooltip?: string;
   note?: string;
 }) {
@@ -1883,7 +1847,6 @@ function HistoryMetric({
     <div className="ui-history-metric" title={tooltip}>
       <div className="ui-metric-label flex items-center justify-between gap-2">
         {label}
-        {icon}
       </div>
       <div
         className={`ui-number ui-history-value mt-1.5 ${

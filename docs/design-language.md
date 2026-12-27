@@ -2,7 +2,7 @@
 
 ## Visual system
 - Light/dark semantic CSS tokens; monochrome primary actions, color reserved for profit/loss or warning.
-- Shared KPI typography, equal width, tabular numbers, APR rightmost; 4/8/12/16/24/32 spacing scale.
+- Shared KPI typography, tabular numbers, APR rightmost; 4/8/12/16/24/32 spacing scale. Single-wallet and all-accounts dashboards emphasize total assets and holding APR with larger type and wider desktop cells; mobile keeps a two-column scan.
 - One main single-wallet table with comfortable/compact density and sticky desktop context; search/filter controls only in the yield view so SELL batch selection cannot include hidden filtered positions.
 - All Accounts is a separate read-only view with wallet-attributed rows, shared metric cards, and two-column mobile risk tiles. No wallet signing or order management in this view.
 - Respect reduced motion, keyboard focus, accessible names, explicit unavailable states.
@@ -55,3 +55,8 @@
 ### V2.9 observability without dashboard clutter
 - Runtime logs use the stable prefix polyyield.reliability.v1; emit per actual upstream fetch attempt (including retries), per logical public read (network path/cache/shared, including cooldown failures), and per valid-wallet portfolio query (ok/partial/failed). JSON transport success is distinct from validated portfolio success. No user addresses, token IDs, request URLs, payloads, financial values, raw exceptions or secrets in these custom messages. Logging is best-effort and active in Vercel Preview/Production only; no additional upstream polling, storage, dependencies or D1 writes.
 - The 72-hour observation starts only after production release. See docs/api-reliability-observation.md. Log retention and result truncation must be checked; do not infer zero errors from missing logs. Never sum cumulative per-process health counters across calls.
+
+## Quiet finance UI
+- Separate the wallet/settings and portfolio analytics with spacing and rules rather than repeated rounded cards; maintain independent collapse controls, status warnings, keyboard focus and both themes.
+- Remove decorative title badges and metric icons. Ordinary counts are inline text; warning badges remain meaningful. Preserve settlement/reference disclosures, tooltip definitions, transaction review requirements, full market titles and existing table scrolling.
+- Keep settings explanations discoverable via an explicit native disclosure. No new calculations, data sources, calls to external APIs or changes to trading actions.
