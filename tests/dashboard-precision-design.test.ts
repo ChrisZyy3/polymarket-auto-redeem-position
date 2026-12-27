@@ -48,11 +48,15 @@ test("KPI descriptions remain closed initially and cannot overlay the amount in 
  assert.match(css,/\.ui-kpi-tooltip \{[^}]*bottom: calc\(100% \+ 6px\); top: auto;/);
 });
 
-test("all four KPI values inherit one responsive font size and weight",()=>{
+test("portfolio hierarchy emphasizes total value and APR while other workspaces retain shared metrics",()=>{
  const page=read("app/page.tsx"),css=read("app/globals.css");
  assert.doesNotMatch(page,/AutoFitValue|const baseSize = primary/);
  assert.match(css,/\.ui-kpi-value \{[^}]*font-size: var\(--ui-kpi-font-size\); font-weight: 600;/);
- assert.doesNotMatch(css,/\.ui-kpi-cell\[data-primary="true"\] \.ui-kpi-value/);
+ assert.match(css,/\.ui-portfolio-dashboard \.ui-kpi-cell\[data-primary="true"\] \.ui-kpi-value \{[^}]*font-size: clamp/);
+ assert.match(page,/ui-portfolio-dashboard/);
+ assert.match(read("app/accounts/page.tsx"),/ui-portfolio-dashboard/);
+ assert.match(page,/className="ui-setting-details"/);
+ assert.doesNotMatch(page,/className="ui-eyebrow mb-2"/);
  assert.match(css,/--ui-kpi-font-size: clamp\(20px, 2\.2vw, 28px\)/);
  assert.match(css,/--ui-kpi-font-size: clamp\(18px, 5\.5vw, 24px\)/);
  assert.match(css,/\.ui-kpi-cell \{[^}]*justify-content:space-between/);

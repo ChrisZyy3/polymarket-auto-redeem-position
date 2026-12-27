@@ -42,18 +42,29 @@ try{
    return route.fulfill({status:503,json:{error:"fixture unavailable"}});
   });
   async function kpis(value){await page.waitForFunction(v=>document.querySelector(".ui-kpi-grid .ui-kpi-value")?.textContent===v,value);}
-  async function layout(columns){
+  async function layout(columns,primaryHierarchy=true){
    const metrics=await page.evaluate(()=>{
     const grid=document.querySelector(".ui-kpi-grid"),main=document.querySelector("main");
     return {columns:getComputedStyle(grid).gridTemplateColumns.split(" ").length,fonts:[...grid.querySelectorAll(".ui-kpi-value")].map(x=>getComputedStyle(x).fontSize),width:innerWidth,mainWidth:main.getBoundingClientRect().width,docWidth:document.documentElement.scrollWidth};
    });
-   assert.equal(metrics.columns,columns);assert.equal(new Set(metrics.fonts).size,1);
+   assert.equal(metrics.columns,columns);
+   const sizes=metrics.fonts.map(parseFloat);
+   if(primaryHierarchy){
+    assert.equal(sizes[0],sizes[3]);
+    assert.equal(sizes[1],sizes[2]);
+    assert.ok(sizes[0]>sizes[1],JSON.stringify(metrics));
+   }else assert.equal(new Set(metrics.fonts).size,1);
    assert.ok(metrics.docWidth<=metrics.width+1&&metrics.mainWidth<=metrics.width+1,JSON.stringify(metrics));
   }
   await page.goto(base+"/?address="+A+"&holdAprThreshold=12");
   await kpis("$100.00");
   assert.deepEqual(await page.locator(".ui-kpi-grid .ui-kpi-value").allTextContents(),["$100.00","$5.00","$95.00","12.0%"]);
   await layout(viewport.width>=768?4:2);
+  const settings=page.locator(".ui-setting-details");
+  assert.equal(await settings.getAttribute("open"),null);
+  await settings.locator("summary").click();
+  await settings.getByText(/Cloudflare 独立阈值为 10%/).waitFor();
+  await settings.locator("summary").click();
   const headers=await page.locator(".ui-positions-table thead th").allTextContents();
   assert.deepEqual(headers.slice(-2).map(s=>s.trim()),["24h 成交量","买卖价差"]);
   const volume=page.locator('td[data-column="volume24h"]').first(),spread=page.locator('td[data-column="spread"]').first();
@@ -107,9 +118,9 @@ try{
   assert.deepEqual(requests,[A,B]);await page.getByText("已暂停",{exact:true}).waitFor();
   await kpis("—");await layout(viewport.width>=768?4:2);
   await page.goto(base+"/maturity?address="+A);
-  await kpis("$95.00");await layout(viewport.width>=768?4:2);
+  await kpis("$95.00");await layout(viewport.width>=768?4:2,false);
   assert.deepEqual(errors,[],"Unexpected browser errors");
-  console.log(JSON.stringify({viewport,passed:["KPI order and uniform font","responsive grid and viewport","no API health card","read timestamp","reward warning only when unknown","single wallet rate-limit warning","collapse persistence","theme persistence","search/reset","wallet switch and stale request","429 deferred wallets","maturity page","no browser errors"]}));
+  console.log(JSON.stringify({viewport,passed:["KPI order and typography hierarchy","responsive grid and viewport","no API health card","read timestamp","reward warning only when unknown","single wallet rate-limit warning","collapse persistence","theme persistence","search/reset","wallet switch and stale request","429 deferred wallets","maturity page","no browser errors"]}));
   await context.close();
  }
 }finally{await browser.close();}
