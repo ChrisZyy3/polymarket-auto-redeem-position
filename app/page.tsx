@@ -1067,7 +1067,7 @@ export default function Home() {
             {isEnglish ? "Portfolio" : "持仓收益"}
           </h1>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
+        <div className="ui-dashboard-nav flex min-w-0 flex-wrap items-center gap-2 self-start lg:self-auto">
         <a href="/accounts" className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"All Accounts":"全部账户"}</a>
         <a href={/^0x[0-9a-f]{40}$/i.test(address.trim())?"/maturity?address="+encodeURIComponent(address.trim()):"/maturity"} className="ui-button-secondary px-3 py-2 text-xs font-semibold">{isEnglish?"Maturity & P/L":"资金日历"}</a>
         <ThemeSwitch language={language} />
@@ -1384,7 +1384,7 @@ export default function Home() {
                <button type="button" aria-pressed={tradeMode==='sell'} onClick={()=>{setTradeMode('sell');setPositionsExpanded(true);}}
                  className={tradeMode==='sell'?"rounded-md bg-indigo-500/20 px-3 py-2 font-semibold text-indigo-200":"rounded-md px-3 py-2 text-slate-400 hover:text-slate-100"}>{isEnglish?"SELL planning":"卖出规划"}</button>
              </div>
-            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented hidden sm:inline-flex ui-position-expanded-only">
+            <div role="group" aria-label={isEnglish?"Table density":"表格密度"} className="ui-segmented ui-table-density hidden sm:inline-flex ui-position-expanded-only">
               <button type="button" aria-pressed={tableDensity==="comfortable"} onClick={()=>changeTableDensity("comfortable")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Roomy":"舒适"}</button>
               <button type="button" aria-pressed={tableDensity==="compact"} onClick={()=>changeTableDensity("compact")} className="px-2.5 py-1.5 text-xs">{isEnglish?"Compact":"紧凑"}</button>
             </div>

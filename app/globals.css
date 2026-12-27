@@ -633,6 +633,12 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
 @media (max-width: 767px) {
   .ui-portfolio-dashboard .ui-page-header { gap: 10px; padding-bottom: 12px; margin-bottom: 10px; }
   .ui-portfolio-dashboard .ui-page-title { font-size: 23px; }
+  .ui-portfolio-dashboard .ui-dashboard-nav { width: 100%; }
+  .ui-portfolio-dashboard .ui-dashboard-nav > a { padding-inline: 9px; }
+  .ui-portfolio-dashboard .ui-dashboard-nav .ui-segmented { gap: 0; }
+  .ui-portfolio-dashboard .ui-dashboard-nav .ui-segmented button { padding-inline: 8px; }
+  .ui-portfolio-dashboard .ui-account-main form > div { flex: 1 1 0; min-width: 0; }
+  .ui-portfolio-dashboard .ui-account-main form > button { flex-shrink: 0; padding-inline: 12px; }
   .ui-portfolio-dashboard .ui-card-account .ui-account-main { padding: 2px 0 12px; }
   .ui-portfolio-dashboard .ui-account-settings { padding: 12px 0; }
   .ui-portfolio-dashboard .ui-card-kpis { margin-top: 16px; }
@@ -650,4 +656,8 @@ body { font-family: var(--ui-font-body); font-size: var(--ui-size-body); line-he
   .ui-portfolio-dashboard .ui-position-workspace { margin-top: 20px; }
   .ui-portfolio-dashboard .ui-account-item { border-inline-start: 0; border-bottom: 1px solid var(--ui-line); padding: 10px 0; }
   .ui-portfolio-dashboard .ui-account-item:last-child { border-bottom: 0; }
+}
+
+@media (max-width: 639px) {
+  .ui-portfolio-dashboard .ui-table-density { display: none; }
 }
